@@ -19,6 +19,16 @@ public interface ProductSkuRepository extends JpaRepository<ProductSku, Long> {
     Optional<ProductSku> findBySkuCode(String skuCode);
     Optional<ProductSku> findByProductIdAndCombinationKey(Long productId, String combinationKey);
 
+    @Query("""
+            SELECT DISTINCT s FROM ProductSku s JOIN s.options option
+            WHERE s.active = true
+              AND KEY(option) = :optionKey
+              AND LOWER(VALUE(option)) = LOWER(:optionValue)
+            """)
+    List<ProductSku> findActiveByOption(
+            @Param("optionKey") String optionKey,
+            @Param("optionValue") String optionValue);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM ProductSku s WHERE s.id IN :ids ORDER BY s.id ASC")
     List<ProductSku> findAllByIdInForUpdate(@Param("ids") Collection<Long> ids);
