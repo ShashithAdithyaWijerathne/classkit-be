@@ -29,6 +29,12 @@ All paths are under `/classkit-service/api/v1`. Default production Swagger and A
 
 The existing workbook records the initial delivery's 11 JUnit cases and pending gates; the current commit's additional catalogue tests and exact totals are reported by Maven/CI and should be regenerated into the workbook before release evidence is finalized. H2 repository tests verify global ascending/descending minimum-price ordering and case-insensitive option lookup; service tests verify same-SKU multi-attribute matching, pre-page filtering and accurate empty pagination. Native MariaDB query-plan/scale behavior, newsletter upsert concurrency, real schema compatibility, full authentication/stock/payment/booklist/shipment journeys, provider timeouts/recovery, real mail delivery, coverage measurement and SonarQube/Veracode/Qualys evidence are not established by this change. No 95% overall coverage or zero-finding certification is claimed. Keep the PR open and block production promotion until the missing evidence and store policies are reviewed.
 
+## Delivery quote consistency
+
+Order placement resolves the final saved or inline address against active zones before reserving stock. A different zone or changed effective shipping charge returns HTTP 409 (`QUOTE_SHIPPING_CHANGED`). Review the refreshed quote before resubmitting. Free shipping includes the threshold itself. The existing no-zone and fallback rules still apply.
+
+Integration check for a disposable environment: quote a cart for one zone, submit a different zone with the original token and verify 409, unchanged stock and no order. Refresh and retry with the new totals. Unit tests cover pricing and conflict decisions only.
+
 ## Next priorities
 
 1. Provision an authorized disposable integrated environment, baseline schema and HTTPS frontend/API routing.

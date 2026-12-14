@@ -201,10 +201,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
             }
         }
 
-        BigDecimal shippingFee = zone.getFeeLkr();
-        if (zone.getFreeShippingThresholdLkr() != null && subtotal.compareTo(zone.getFreeShippingThresholdLkr()) >= 0) {
-            shippingFee = BigDecimal.ZERO;
-        }
+        BigDecimal shippingFee = ShippingPolicy.fee(zone, subtotal);
         BigDecimal total = subtotal.add(shippingFee);
         Instant expiresAt = Instant.now().plusSeconds(900);
 
@@ -289,8 +286,8 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
         }
 
         DeliveryAddressSnapshot addrSnap = resolveAddressSnapshot(customerId, request);
-        DeliveryZone zone = deliveryZoneRepository.findById(quote.getDeliveryZoneId())
-                .orElseThrow(() -> ApiException.badRequest("DELIVERY_ZONE_INVALID", "Delivery zone is unavailable."));
+        DeliveryZone zone = resolveDeliveryZone(addrSnap.district());
+        ShippingPolicy.verify(quote, zone);
 
         // Gather all required SKU reservations in deterministic ID order
         Map<Long, Integer> skuReservations = new LinkedHashMap<>();
