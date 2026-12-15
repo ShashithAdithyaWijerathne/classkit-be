@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.util.List;
+import java.util.Map;
 
 public final class CheckoutOrderDtos {
 
@@ -27,6 +28,7 @@ public final class CheckoutOrderDtos {
         private String itemType;
         private Long skuId;
         private Long kitId;
+        private Map<Long, Integer> componentsPerKit;
         private String skuCode;
         private String title;
         private String brandName;

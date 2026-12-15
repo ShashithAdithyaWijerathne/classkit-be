@@ -14,9 +14,11 @@ import java.util.Map;
 final class CheckoutLines {
     private CheckoutLines() {}
 
-    private record Line(String type, Long sku, Long kit, int quantity, BigDecimal price) {}
+    private record Line(String type, Long sku, Long kit, int quantity, BigDecimal price,
+                        Map<Long, Integer> components) {}
 
-    static void verify(ObjectMapper mapper, String snapshot, List<OrderItem> items) {
+    static void verify(ObjectMapper mapper, String snapshot, List<OrderItem> items,
+                       Map<OrderItem, Map<Long, Integer>> kitContents) {
         // Compare a multiset so database ordering is irrelevant and duplicates still count.
         Map<Line, Integer> remaining = new HashMap<>();
         try {
@@ -24,8 +26,11 @@ final class CheckoutLines {
             if (lines == null || lines.length == 0) throw changed();
             for (var line : lines) {
                 if (line == null || line.getUnitPriceLkr() == null) throw changed();
+                // Older pack quotes lack a component snapshot and require a refresh.
+                if ("KIT".equals(line.getItemType()) && line.getComponentsPerKit() == null) throw changed();
                 var key = new Line(line.getItemType(), line.getSkuId(), line.getKitId(),
-                        line.getQuantity(), new BigDecimal(line.getUnitPriceLkr()).stripTrailingZeros());
+                        line.getQuantity(), new BigDecimal(line.getUnitPriceLkr()).stripTrailingZeros(),
+                        line.getComponentsPerKit());
                 remaining.merge(key, 1, Integer::sum);
             }
         } catch (JsonProcessingException | IllegalArgumentException ex) {
@@ -33,7 +38,7 @@ final class CheckoutLines {
         }
         for (var item : items) {
             var key = new Line(item.getItemType(), item.getSkuId(), item.getKitId(),
-                    item.getQuantity(), item.getUnitPriceLkr().stripTrailingZeros());
+                    item.getQuantity(), item.getUnitPriceLkr().stripTrailingZeros(), kitContents.get(item));
             Integer count = remaining.get(key);
             if (count == null) throw changed();
             if (count == 1) remaining.remove(key);

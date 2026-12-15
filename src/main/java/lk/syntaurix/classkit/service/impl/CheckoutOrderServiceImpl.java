@@ -179,6 +179,10 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                 } else if ("KIT".equals(ci.getItemType()) && ci.getKit() != null) {
                     Kit kit = ci.getKit();
                     Map<Long, Long> selections = parseSelections(ci.getKitSelectionsJson());
+                    Map<Long, Integer> components = new LinkedHashMap<>();
+                    for (KitItem item : kit.getItems()) {
+                        components.merge(resolveKitItemSku(item, selections).getId(), item.getQuantity(), Integer::sum);
+                    }
                     int kitAvail = computeKitAvailability(kit, selections);
                     boolean avail = kit.isPublished() && kitAvail >= ci.getQuantity();
                     if (!avail) allAvailable = false;
@@ -187,6 +191,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                     lines.add(CheckoutOrderDtos.CheckoutQuoteLineDto.builder()
                             .itemType("KIT")
                             .kitId(kit.getId())
+                            .componentsPerKit(components)
                             .skuCode(kit.getGradeCode())
                             .title(kit.getTitleEn())
                             .brandName("ClassKit Bundle")
@@ -292,6 +297,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
         // Gather all required SKU reservations in deterministic ID order
         Map<Long, Integer> skuReservations = new LinkedHashMap<>();
         List<OrderItem> orderItems = new ArrayList<>();
+        Map<OrderItem, Map<Long, Integer>> kitContents = new java.util.IdentityHashMap<>();
         BigDecimal recomputedSubtotal = BigDecimal.ZERO;
         BooklistRequest sourceBooklist = null;
 
@@ -347,16 +353,18 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                 } else if ("KIT".equals(ci.getItemType()) && ci.getKit() != null) {
                     Kit kit = ci.getKit();
                     Map<Long, Long> selections = parseSelections(ci.getKitSelectionsJson());
+                    Map<Long, Integer> components = new LinkedHashMap<>();
                     List<String> kitComp = new ArrayList<>();
                     for (KitItem ki : kit.getItems()) {
                         ProductSku chosen = resolveKitItemSku(ki, selections);
+                        components.merge(chosen.getId(), ki.getQuantity(), Integer::sum);
                         int needed = ki.getQuantity() * ci.getQuantity();
                         skuReservations.merge(chosen.getId(), needed, Integer::sum);
                         kitComp.add(ki.getQuantity() + "x " + chosen.getSkuCode() + " (" + chosen.getProduct().getTitleEn() + " - " + chosen.getVariantLabel() + ")");
                     }
                     BigDecimal lineTotal = kit.getPriceLkr().multiply(BigDecimal.valueOf(ci.getQuantity()));
                     recomputedSubtotal = recomputedSubtotal.add(lineTotal);
-                    orderItems.add(OrderItem.builder()
+                    OrderItem pack = OrderItem.builder()
                             .itemType("KIT")
                             .kitId(kit.getId())
                             .skuCode(kit.getGradeCode())
@@ -367,7 +375,9 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                             .unitPriceLkr(kit.getPriceLkr())
                             .quantity(ci.getQuantity())
                             .lineTotalLkr(lineTotal)
-                            .build());
+                            .build();
+                    orderItems.add(pack);
+                    kitContents.put(pack, components);
                 }
             }
         }
@@ -377,7 +387,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                     "Item prices changed since your quote was generated. Please review your updated checkout summary.");
         }
 
-        CheckoutLines.verify(objectMapper, quote.getLinesSnapshotJson(), orderItems);
+        CheckoutLines.verify(objectMapper, quote.getLinesSnapshotJson(), orderItems, kitContents);
 
         // Lock SKUs in ascending ID order to prevent deadlocks
         List<Long> sortedIds = new ArrayList<>(new TreeSet<>(skuReservations.keySet()));
