@@ -377,6 +377,8 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                     "Item prices changed since your quote was generated. Please review your updated checkout summary.");
         }
 
+        CheckoutLines.verify(objectMapper, quote.getLinesSnapshotJson(), orderItems);
+
         // Lock SKUs in ascending ID order to prevent deadlocks
         List<Long> sortedIds = new ArrayList<>(new TreeSet<>(skuReservations.keySet()));
         List<ProductSku> lockedSkus = skuRepository.findAllByIdInForUpdate(sortedIds);
