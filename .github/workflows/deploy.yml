@@ -128,6 +128,8 @@ jobs:
               echo "$APP_PORT" > /opt/.deploy/classkit/backend_port
               echo "Using backend APP_PORT=$APP_PORT"
 
+              docker network inspect classkit-net >/dev/null 2>&1 || docker network create classkit-net
+
               echo "Validating deployment configuration"
               docker compose config --quiet
 

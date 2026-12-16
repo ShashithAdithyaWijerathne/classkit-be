@@ -47,6 +47,13 @@ services:
       OTP_DEMO_MODE: ${OTP_DEMO_MODE:-true}
       DEMO_SEED_ENABLED: ${DEMO_SEED_ENABLED:-false}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+    networks:
+      - default
+      - classkit-net
+
+networks:
+  classkit-net:
+    external: true
 
 volumes:
   classkit_mariadb_data:
