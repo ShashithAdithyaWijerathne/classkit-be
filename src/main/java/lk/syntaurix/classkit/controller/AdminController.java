@@ -49,6 +49,7 @@ public class AdminController {
     private final BooklistSupportService booklistSupportService;
     private final ImageUploadService imageUploadService;
     private final lk.syntaurix.classkit.repo.ContactInquiryRepository contactInquiryRepository;
+    private final lk.syntaurix.classkit.repo.NewsletterSubscriberRepository newsletterSubscriberRepository;
 
     @GetMapping("/dashboard")
     @Operation(summary = "Get actionable dashboard queue counts")
@@ -545,5 +546,16 @@ public class AdminController {
             inq.setAdminReply(body.get("adminReply"));
         }
         return StandardResponse.ok("Inquiry updated.", contactInquiryRepository.save(inq));
+    }
+
+    @GetMapping("/newsletter")
+    @PreAuthorize("hasAnyRole('OWNER','SUPPORT','CATALOGUE')")
+    @Operation(summary = "List newsletter subscribers")
+    public StandardResponse<List<lk.syntaurix.classkit.entity.NewsletterSubscriber>> listNewsletter(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        var p = newsletterSubscriberRepository.findAllByOrderByCreatedAtDesc(
+                org.springframework.data.domain.PageRequest.of(page, size));
+        return StandardResponse.ok("Newsletter subscribers retrieved.", p.getContent());
     }
 }
