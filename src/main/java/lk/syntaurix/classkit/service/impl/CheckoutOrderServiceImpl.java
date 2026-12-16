@@ -41,7 +41,6 @@ import lk.syntaurix.classkit.repo.CheckoutQuoteRepository;
 import lk.syntaurix.classkit.repo.CustomerAddressRepository;
 import lk.syntaurix.classkit.repo.CustomerRepository;
 import lk.syntaurix.classkit.repo.DeliveryZoneRepository;
-import lk.syntaurix.classkit.repo.KitRepository;
 import lk.syntaurix.classkit.repo.OrderPaymentRepository;
 import lk.syntaurix.classkit.repo.OrderRefundRepository;
 import lk.syntaurix.classkit.repo.OrderRepository;
@@ -81,7 +80,6 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
     private final DeliveryZoneRepository deliveryZoneRepository;
     private final CheckoutQuoteRepository checkoutQuoteRepository;
     private final ProductSkuRepository skuRepository;
-    private final KitRepository kitRepository;
     private final BooklistQuoteRepository booklistQuoteRepository;
     private final BooklistRequestRepository booklistRequestRepository;
     private final OrderRepository orderRepository;
@@ -179,6 +177,10 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                 } else if ("KIT".equals(ci.getItemType()) && ci.getKit() != null) {
                     Kit kit = ci.getKit();
                     Map<Long, Long> selections = parseSelections(ci.getKitSelectionsJson());
+                    Map<Long, Integer> components = new LinkedHashMap<>();
+                    for (KitItem item : kit.getItems()) {
+                        components.merge(resolveKitItemSku(item, selections).getId(), item.getQuantity(), Integer::sum);
+                    }
                     int kitAvail = computeKitAvailability(kit, selections);
                     boolean avail = kit.isPublished() && kitAvail >= ci.getQuantity();
                     if (!avail) allAvailable = false;
@@ -187,6 +189,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                     lines.add(CheckoutOrderDtos.CheckoutQuoteLineDto.builder()
                             .itemType("KIT")
                             .kitId(kit.getId())
+                            .componentsPerKit(components)
                             .skuCode(kit.getGradeCode())
                             .title(kit.getTitleEn())
                             .brandName("ClassKit Bundle")
@@ -201,10 +204,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
             }
         }
 
-        BigDecimal shippingFee = zone.getFeeLkr();
-        if (zone.getFreeShippingThresholdLkr() != null && subtotal.compareTo(zone.getFreeShippingThresholdLkr()) >= 0) {
-            shippingFee = BigDecimal.ZERO;
-        }
+        BigDecimal shippingFee = ShippingPolicy.fee(zone, subtotal);
         BigDecimal total = subtotal.add(shippingFee);
         Instant expiresAt = Instant.now().plusSeconds(900);
 
@@ -289,12 +289,13 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
         }
 
         DeliveryAddressSnapshot addrSnap = resolveAddressSnapshot(customerId, request);
-        DeliveryZone zone = deliveryZoneRepository.findById(quote.getDeliveryZoneId())
-                .orElseThrow(() -> ApiException.badRequest("DELIVERY_ZONE_INVALID", "Delivery zone is unavailable."));
+        DeliveryZone zone = resolveDeliveryZone(addrSnap.district());
+        ShippingPolicy.verify(quote, zone);
 
         // Gather all required SKU reservations in deterministic ID order
         Map<Long, Integer> skuReservations = new LinkedHashMap<>();
         List<OrderItem> orderItems = new ArrayList<>();
+        Map<OrderItem, Map<Long, Integer>> kitContents = new java.util.IdentityHashMap<>();
         BigDecimal recomputedSubtotal = BigDecimal.ZERO;
         BooklistRequest sourceBooklist = null;
 
@@ -350,16 +351,18 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                 } else if ("KIT".equals(ci.getItemType()) && ci.getKit() != null) {
                     Kit kit = ci.getKit();
                     Map<Long, Long> selections = parseSelections(ci.getKitSelectionsJson());
+                    Map<Long, Integer> components = new LinkedHashMap<>();
                     List<String> kitComp = new ArrayList<>();
                     for (KitItem ki : kit.getItems()) {
                         ProductSku chosen = resolveKitItemSku(ki, selections);
+                        components.merge(chosen.getId(), ki.getQuantity(), Integer::sum);
                         int needed = ki.getQuantity() * ci.getQuantity();
                         skuReservations.merge(chosen.getId(), needed, Integer::sum);
                         kitComp.add(ki.getQuantity() + "x " + chosen.getSkuCode() + " (" + chosen.getProduct().getTitleEn() + " - " + chosen.getVariantLabel() + ")");
                     }
                     BigDecimal lineTotal = kit.getPriceLkr().multiply(BigDecimal.valueOf(ci.getQuantity()));
                     recomputedSubtotal = recomputedSubtotal.add(lineTotal);
-                    orderItems.add(OrderItem.builder()
+                    OrderItem pack = OrderItem.builder()
                             .itemType("KIT")
                             .kitId(kit.getId())
                             .skuCode(kit.getGradeCode())
@@ -370,7 +373,9 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                             .unitPriceLkr(kit.getPriceLkr())
                             .quantity(ci.getQuantity())
                             .lineTotalLkr(lineTotal)
-                            .build());
+                            .build();
+                    orderItems.add(pack);
+                    kitContents.put(pack, components);
                 }
             }
         }
@@ -379,6 +384,8 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
             throw ApiException.conflict("QUOTE_PRICE_CHANGED",
                     "Item prices changed since your quote was generated. Please review your updated checkout summary.");
         }
+
+        CheckoutLines.verify(objectMapper, quote.getLinesSnapshotJson(), orderItems, kitContents);
 
         // Lock SKUs in ascending ID order to prevent deadlocks
         List<Long> sortedIds = new ArrayList<>(new TreeSet<>(skuReservations.keySet()));
@@ -529,7 +536,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
     @Override
     @Transactional
     public CheckoutOrderDtos.OrderDetailDto cancelCustomerOrder(Long customerId, String orderNumber, String reason) {
-        Order order = orderRepository.findByOrderNumberAndCustomerId(orderNumber, customerId)
+        Order order = orderRepository.findLockedByOrderNumberAndCustomerId(orderNumber, customerId)
                 .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Order not found."));
 
         if (order.getStatus() != OrderStatus.PLACED && order.getStatus() != OrderStatus.CONFIRMED) {
@@ -565,28 +572,35 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
         return toOrderDetailDto(saved, false);
     }
 
+    private static ApiException reservationConflict() {
+        return ApiException.conflict("RESERVATION_CONFLICT",
+                "Stock reservations need review. Please contact support before cancelling.");
+    }
+
     public void releaseReservedStockForOrder(Order order, String actorName, String reason) {
+        // The catalog may have changed and a pack can contain selected alternatives.
         Map<Long, Integer> releaseMap = new LinkedHashMap<>();
-        for (OrderItem item : order.getItems()) {
-            int remaining = item.getQuantity() - item.getCancelledQuantity();
-            if (remaining <= 0) continue;
-            if ("SKU".equals(item.getItemType()) && item.getSkuId() != null) {
-                releaseMap.merge(item.getSkuId(), remaining, Integer::sum);
-            } else if ("KIT".equals(item.getItemType()) && item.getKitId() != null) {
-                kitRepository.findById(item.getKitId()).ifPresent(kit -> {
-                    for (KitItem ki : kit.getItems()) {
-                        releaseMap.merge(ki.getDefaultSku().getId(), ki.getQuantity() * remaining, Integer::sum);
-                    }
-                });
+        for (StockMovement movement : stockMovementRepository.findByReferenceTypeAndReferenceId(
+                "ORDER", order.getOrderNumber())) {
+            if (movement.getMovementType() != StockMovementType.RESERVATION
+                    || movement.getQuantityDelta() <= 0) {
+                throw reservationConflict();
             }
-            item.setCancelledQuantity(item.getQuantity());
+            releaseMap.merge(movement.getSku().getId(), movement.getQuantityDelta(), Math::addExact);
         }
-        if (releaseMap.isEmpty()) return;
+        if (releaseMap.isEmpty()) throw reservationConflict();
 
         List<Long> sortedIds = new ArrayList<>(new TreeSet<>(releaseMap.keySet()));
         List<ProductSku> locked = skuRepository.findAllByIdInForUpdate(sortedIds);
+        if (locked.size() != sortedIds.size()) throw reservationConflict();
         for (ProductSku sku : locked) {
-            int rel = Math.min(sku.getReservedStock(), releaseMap.getOrDefault(sku.getId(), 0));
+            if (sku.getReservedStock() < releaseMap.get(sku.getId())) throw reservationConflict();
+        }
+        for (OrderItem item : order.getItems()) {
+            item.setCancelledQuantity(item.getQuantity());
+        }
+        for (ProductSku sku : locked) {
+            int rel = releaseMap.get(sku.getId());
             if (rel > 0) {
                 sku.setReservedStock(sku.getReservedStock() - rel);
                 skuRepository.save(sku);

@@ -33,8 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -90,25 +90,29 @@ public class CatalogServiceImpl implements CatalogService {
         };
 
         Pageable pageable = PageRequest.of(safePage, safeSize, jpaSort);
-        Page<Product> productPage = productRepository.searchPublished(cleanQ, cleanCat, cleanBrand, pageable);
+        Pageable pricePageable = PageRequest.of(safePage, safeSize);
+        boolean restrictIds = attributeFilters != null && !attributeFilters.isEmpty();
+        List<Long> matchingProductIds = restrictIds
+                ? findProductsMatchingAttributes(attributeFilters)
+                : List.of(-1L);
+
+        if (restrictIds && matchingProductIds.isEmpty()) {
+            return emptyProductPage(safePage, safeSize);
+        }
+
+        Page<Product> productPage = switch (sort == null ? "featured" : sort) {
+            case "priceAsc" -> productRepository.searchPublishedByPriceAsc(
+                    cleanQ, cleanCat, cleanBrand, restrictIds, matchingProductIds, pricePageable);
+            case "priceDesc" -> productRepository.searchPublishedByPriceDesc(
+                    cleanQ, cleanCat, cleanBrand, restrictIds, matchingProductIds, pricePageable);
+            default -> productRepository.searchPublished(
+                    cleanQ, cleanCat, cleanBrand, restrictIds, matchingProductIds, pageable);
+        };
 
         List<CatalogDtos.ProductSummaryDto> summaries = new ArrayList<>();
         for (Product p : productPage.getContent()) {
             List<ProductSku> activeSkus = skuRepository.findByProductIdAndActiveTrueOrderByIdAsc(p.getId());
-            if (attributeFilters != null && !attributeFilters.isEmpty()) {
-                boolean anyMatch = activeSkus.stream().anyMatch(sku -> matchesAttributes(sku, attributeFilters));
-                if (!anyMatch) {
-                    continue;
-                }
-            }
             summaries.add(toProductSummary(p, activeSkus));
-        }
-
-        if ("priceAsc".equals(sort)) {
-            summaries.sort(Comparator.comparing(s -> s.getMinPriceLkr() == null ? BigDecimal.ZERO : new BigDecimal(s.getMinPriceLkr())));
-        } else if ("priceDesc".equals(sort)) {
-            summaries.sort(Comparator.comparing((CatalogDtos.ProductSummaryDto s) ->
-                    s.getMinPriceLkr() == null ? BigDecimal.ZERO : new BigDecimal(s.getMinPriceLkr())).reversed());
         }
 
         StandardResponse.PaginationMeta pagination = StandardResponse.PaginationMeta.builder()
@@ -119,6 +123,27 @@ public class CatalogServiceImpl implements CatalogService {
                 .build();
 
         return new ProductPageResult(summaries, pagination);
+    }
+
+    private List<Long> findProductsMatchingAttributes(Map<String, String> filters) {
+        Map.Entry<String, String> first = filters.entrySet().iterator().next();
+        LinkedHashSet<Long> productIds = new LinkedHashSet<>();
+        for (ProductSku sku : skuRepository.findActiveByOption(first.getKey(), first.getValue())) {
+            if (matchesAttributes(sku, filters)) {
+                productIds.add(sku.getProduct().getId());
+            }
+        }
+        return new ArrayList<>(productIds);
+    }
+
+    private ProductPageResult emptyProductPage(int page, int size) {
+        StandardResponse.PaginationMeta pagination = StandardResponse.PaginationMeta.builder()
+                .pageNumber(page)
+                .pageSize(size)
+                .totalRecords(0)
+                .pageCount(0)
+                .build();
+        return new ProductPageResult(List.of(), pagination);
     }
 
     @Override
