@@ -41,7 +41,6 @@ import lk.syntaurix.classkit.repo.CheckoutQuoteRepository;
 import lk.syntaurix.classkit.repo.CustomerAddressRepository;
 import lk.syntaurix.classkit.repo.CustomerRepository;
 import lk.syntaurix.classkit.repo.DeliveryZoneRepository;
-import lk.syntaurix.classkit.repo.KitRepository;
 import lk.syntaurix.classkit.repo.OrderPaymentRepository;
 import lk.syntaurix.classkit.repo.OrderRefundRepository;
 import lk.syntaurix.classkit.repo.OrderRepository;
@@ -81,7 +80,6 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
     private final DeliveryZoneRepository deliveryZoneRepository;
     private final CheckoutQuoteRepository checkoutQuoteRepository;
     private final ProductSkuRepository skuRepository;
-    private final KitRepository kitRepository;
     private final BooklistQuoteRepository booklistQuoteRepository;
     private final BooklistRequestRepository booklistRequestRepository;
     private final OrderRepository orderRepository;
@@ -538,7 +536,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
     @Override
     @Transactional
     public CheckoutOrderDtos.OrderDetailDto cancelCustomerOrder(Long customerId, String orderNumber, String reason) {
-        Order order = orderRepository.findByOrderNumberAndCustomerId(orderNumber, customerId)
+        Order order = orderRepository.findLockedByOrderNumberAndCustomerId(orderNumber, customerId)
                 .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Order not found."));
 
         if (order.getStatus() != OrderStatus.PLACED && order.getStatus() != OrderStatus.CONFIRMED) {
@@ -574,28 +572,35 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
         return toOrderDetailDto(saved, false);
     }
 
+    private static ApiException reservationConflict() {
+        return ApiException.conflict("RESERVATION_CONFLICT",
+                "Stock reservations need review. Please contact support before cancelling.");
+    }
+
     public void releaseReservedStockForOrder(Order order, String actorName, String reason) {
+        // The catalog may have changed and a pack can contain selected alternatives.
         Map<Long, Integer> releaseMap = new LinkedHashMap<>();
-        for (OrderItem item : order.getItems()) {
-            int remaining = item.getQuantity() - item.getCancelledQuantity();
-            if (remaining <= 0) continue;
-            if ("SKU".equals(item.getItemType()) && item.getSkuId() != null) {
-                releaseMap.merge(item.getSkuId(), remaining, Integer::sum);
-            } else if ("KIT".equals(item.getItemType()) && item.getKitId() != null) {
-                kitRepository.findById(item.getKitId()).ifPresent(kit -> {
-                    for (KitItem ki : kit.getItems()) {
-                        releaseMap.merge(ki.getDefaultSku().getId(), ki.getQuantity() * remaining, Integer::sum);
-                    }
-                });
+        for (StockMovement movement : stockMovementRepository.findByReferenceTypeAndReferenceId(
+                "ORDER", order.getOrderNumber())) {
+            if (movement.getMovementType() != StockMovementType.RESERVATION
+                    || movement.getQuantityDelta() <= 0) {
+                throw reservationConflict();
             }
-            item.setCancelledQuantity(item.getQuantity());
+            releaseMap.merge(movement.getSku().getId(), movement.getQuantityDelta(), Math::addExact);
         }
-        if (releaseMap.isEmpty()) return;
+        if (releaseMap.isEmpty()) throw reservationConflict();
 
         List<Long> sortedIds = new ArrayList<>(new TreeSet<>(releaseMap.keySet()));
         List<ProductSku> locked = skuRepository.findAllByIdInForUpdate(sortedIds);
+        if (locked.size() != sortedIds.size()) throw reservationConflict();
         for (ProductSku sku : locked) {
-            int rel = Math.min(sku.getReservedStock(), releaseMap.getOrDefault(sku.getId(), 0));
+            if (sku.getReservedStock() < releaseMap.get(sku.getId())) throw reservationConflict();
+        }
+        for (OrderItem item : order.getItems()) {
+            item.setCancelledQuantity(item.getQuantity());
+        }
+        for (ProductSku sku : locked) {
+            int rel = releaseMap.get(sku.getId());
             if (rel > 0) {
                 sku.setReservedStock(sku.getReservedStock() - rel);
                 skuRepository.save(sku);

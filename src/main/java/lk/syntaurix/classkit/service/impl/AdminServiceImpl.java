@@ -189,7 +189,7 @@ public class AdminServiceImpl implements AdminService {
     @Override
     @Transactional
     public CheckoutOrderDtos.OrderDetailDto cancelOrder(String orderNumber, String reason, AuthenticatedPrincipal staff) {
-        Order order = orderRepository.findByOrderNumber(orderNumber)
+        Order order = orderRepository.findLockedByOrderNumber(orderNumber)
                 .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Order not found."));
         if (order.getStatus() == OrderStatus.CANCELLED || order.getStatus() == OrderStatus.DELIVERED) {
             throw ApiException.conflict("INVALID_TRANSITION", "Cannot cancel a delivered or already cancelled order.");
