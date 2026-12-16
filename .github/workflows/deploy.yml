@@ -108,7 +108,25 @@ jobs:
                 touch src/main/resources/application.properties
               fi
 
-              export APP_PORT=8083
+              # Pick first free port starting from 8086 (or reuse existing classkit-backend port)
+              CHOSEN_PORT=""
+              if [ -f /opt/.deploy/classkit/backend_port ]; then
+                SAVED_PORT="$(tr -d '[:space:]' < /opt/.deploy/classkit/backend_port)"
+                if [ -n "$SAVED_PORT" ]; then
+                  CHOSEN_PORT="$SAVED_PORT"
+                fi
+              fi
+              if [ -z "$CHOSEN_PORT" ]; then
+                for p in $(seq 8086 8099); do
+                  if ! ss -tlnH | awk '{print $4}' | grep -qE "(:|\\.)${p}\$"; then
+                    CHOSEN_PORT="$p"
+                    break
+                  fi
+                done
+              fi
+              export APP_PORT="${CHOSEN_PORT:-8086}"
+              echo "$APP_PORT" > /opt/.deploy/classkit/backend_port
+              echo "Using backend APP_PORT=$APP_PORT"
 
               echo "Validating deployment configuration"
               docker compose config --quiet
@@ -127,5 +145,6 @@ jobs:
               echo "Cleaning dangling images"
               docker image prune -f
 
-              echo "Deployment of $APP_NAME completed successfully on port 8083"
+              echo "Deployment of $APP_NAME completed successfully on port $APP_PORT"
+              echo "Swagger UI: http://201.18.211.102:${APP_PORT}/classkit-service/swagger-ui.html"
           EOF
