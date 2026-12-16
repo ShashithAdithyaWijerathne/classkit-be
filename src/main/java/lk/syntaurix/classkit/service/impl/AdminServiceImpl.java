@@ -9,7 +9,6 @@ import lk.syntaurix.classkit.entity.Brand;
 import lk.syntaurix.classkit.entity.Category;
 import lk.syntaurix.classkit.entity.CmsContent;
 import lk.syntaurix.classkit.entity.Customer;
-import lk.syntaurix.classkit.entity.KitItem;
 import lk.syntaurix.classkit.entity.Order;
 import lk.syntaurix.classkit.entity.OrderItem;
 import lk.syntaurix.classkit.entity.OrderPayment;
@@ -42,7 +41,6 @@ import lk.syntaurix.classkit.repo.CmsContentRepository;
 import lk.syntaurix.classkit.repo.CourierPartnerRepository;
 import lk.syntaurix.classkit.repo.CustomerRepository;
 import lk.syntaurix.classkit.repo.DeliveryZoneRepository;
-import lk.syntaurix.classkit.repo.KitRepository;
 import lk.syntaurix.classkit.repo.OrderPaymentRepository;
 import lk.syntaurix.classkit.repo.OrderRefundRepository;
 import lk.syntaurix.classkit.repo.OrderRepository;
@@ -91,7 +89,7 @@ public class AdminServiceImpl implements AdminService {
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
     private final BrandRepository brandRepository;
-    private final KitRepository kitRepository;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final StockMovementRepository stockMovementRepository;
     private final OrderPaymentRepository paymentRepository;
     private final OrderRefundRepository refundRepository;
@@ -384,28 +382,15 @@ public class AdminServiceImpl implements AdminService {
     }
 
     private void deductPhysicalStockForParcel(Parcel parcel, String actorName) {
-        Map<Long, Integer> deductMap = new LinkedHashMap<>();
-        for (ParcelItem pi : parcel.getItems()) {
-            OrderItem oi = pi.getOrderItem();
-            if ("SKU".equals(oi.getItemType()) && oi.getSkuId() != null) {
-                deductMap.merge(oi.getSkuId(), pi.getQuantity(), Integer::sum);
-            } else if ("KIT".equals(oi.getItemType()) && oi.getKitId() != null) {
-                kitRepository.findById(oi.getKitId()).ifPresent(kit -> {
-                    for (KitItem ki : kit.getItems()) {
-                        deductMap.merge(ki.getDefaultSku().getId(), ki.getQuantity() * pi.getQuantity(), Integer::sum);
-                    }
-                });
-            }
-        }
-        if (deductMap.isEmpty()) return;
-
+        Map<Long, Integer> deductMap = ParcelStock.quantities(objectMapper, parcel.getItems());
         List<Long> sortedIds = new ArrayList<>(new TreeSet<>(deductMap.keySet()));
         List<ProductSku> locked = skuRepository.findAllByIdInForUpdate(sortedIds);
+        if (locked.size() != sortedIds.size()) throw ParcelStock.conflict();
         for (ProductSku sku : locked) {
-            int qty = deductMap.getOrDefault(sku.getId(), 0);
-            if (qty <= 0) continue;
-            int newPhys = Math.max(0, sku.getPhysicalStock() - qty);
-            int newRes = Math.max(0, sku.getReservedStock() - qty);
+            int qty = deductMap.get(sku.getId());
+            if (sku.getPhysicalStock() < qty || sku.getReservedStock() < qty) throw ParcelStock.conflict();
+            int newPhys = sku.getPhysicalStock() - qty;
+            int newRes = sku.getReservedStock() - qty;
             sku.setPhysicalStock(newPhys);
             sku.setReservedStock(newRes);
             skuRepository.save(sku);
