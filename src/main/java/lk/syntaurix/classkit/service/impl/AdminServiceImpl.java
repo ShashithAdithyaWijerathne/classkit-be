@@ -236,7 +236,7 @@ public class AdminServiceImpl implements AdminService {
     @Override
     @Transactional
     public CheckoutOrderDtos.ParcelDto createParcel(String orderNumber, AdminDtos.CreateParcelRequest request, AuthenticatedPrincipal staff) {
-        Order order = orderRepository.findByOrderNumber(orderNumber)
+        Order order = orderRepository.findLockedByOrderNumber(orderNumber)
                 .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Order not found."));
         if (order.getStatus() == OrderStatus.CANCELLED) {
             throw ApiException.conflict("ORDER_CANCELLED", "Cannot create parcels for a cancelled order.");
@@ -310,8 +310,21 @@ public class AdminServiceImpl implements AdminService {
         );
     }
 
+    Order lockActiveParcelOrder(Long parcelId) {
+        Order order = orderRepository.findLockedByParcelId(parcelId)
+                .orElseThrow(() -> ApiException.notFound("PARCEL_NOT_FOUND", "Parcel not found."));
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            throw ApiException.conflict("ORDER_CANCELLED", "Cannot update parcels for a cancelled order.");
+        }
+        return order;
+    }
+
     private CheckoutOrderDtos.ParcelDto doUpdateParcelStatus(Long parcelId, AdminDtos.UpdateParcelStatusRequest request, AuthenticatedPrincipal staff) {
-        Parcel parcel = parcelRepository.findById(parcelId)
+        // Serialize dispatch with cancellation and allocation before loading parcel state.
+        Order order = lockActiveParcelOrder(parcelId);
+        Parcel parcel = order.getParcels().stream()
+                .filter(candidate -> parcelId.equals(candidate.getId()))
+                .findFirst()
                 .orElseThrow(() -> ApiException.notFound("PARCEL_NOT_FOUND", "Parcel not found."));
         ParcelStatus nextStatus = parseEnum(ParcelStatus.class, request.getStatus());
         if (nextStatus == null) {
@@ -362,7 +375,6 @@ public class AdminServiceImpl implements AdminService {
                 .staffNote(clean(request.getStaffNote()))
                 .build());
 
-        Order order = parcel.getOrder();
         recomputeOrderStatus(order);
         orderRepository.save(order);
 
