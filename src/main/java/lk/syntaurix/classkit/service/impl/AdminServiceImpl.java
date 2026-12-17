@@ -346,15 +346,7 @@ public class AdminServiceImpl implements AdminService {
             parcel.setPackedBy(staff.displayName());
         } else if (nextStatus == ParcelStatus.HANDED_TO_COURIER) {
             parcel.setHandedOverAt(now);
-            if (!parcel.isStockDeducted()) {
-                deductPhysicalStockForParcel(parcel, staff.displayName());
-                parcel.setStockDeducted(true);
-            }
         } else if (nextStatus == ParcelStatus.DELIVERED) {
-            if (!parcel.isStockDeducted()) {
-                deductPhysicalStockForParcel(parcel, staff.displayName());
-                parcel.setStockDeducted(true);
-            }
             parcel.setDeliveredAt(now);
             parcel.setProofSummary(clean(request.getProofSummary()) != null ? request.getProofSummary().trim() : "Delivered to recipient");
         } else if (nextStatus == ParcelStatus.DELIVERY_FAILED || nextStatus == ParcelStatus.DELAYED || nextStatus == ParcelStatus.RETURN_IN_PROGRESS) {
@@ -362,6 +354,7 @@ public class AdminServiceImpl implements AdminService {
             parcel.setNextAction(clean(request.getNextAction()));
         }
 
+        accountForDispatch(parcel, nextStatus, staff.displayName());
         parcel.setStatus(nextStatus);
         String summaryEn = clean(request.getSummaryEn()) != null ? request.getSummaryEn().trim() : defaultSummaryEn(parcel, nextStatus);
         String summarySi = clean(request.getSummarySi()) != null ? request.getSummarySi().trim() : defaultSummarySi(parcel, nextStatus);
@@ -393,6 +386,18 @@ public class AdminServiceImpl implements AdminService {
         }
 
         return orderService.toParcelDto(parcel, true);
+    }
+
+    private static boolean isDispatched(ParcelStatus status) {
+        return status == ParcelStatus.HANDED_TO_COURIER || status == ParcelStatus.IN_TRANSIT
+                || status == ParcelStatus.OUT_FOR_DELIVERY || status == ParcelStatus.DELIVERED;
+    }
+
+    void accountForDispatch(Parcel parcel, ParcelStatus nextStatus, String actorName) {
+        if (isDispatched(nextStatus) && !parcel.isStockDeducted()) {
+            deductPhysicalStockForParcel(parcel, actorName);
+            parcel.setStockDeducted(true);
+        }
     }
 
     private void deductPhysicalStockForParcel(Parcel parcel, String actorName) {
@@ -430,11 +435,7 @@ public class AdminServiceImpl implements AdminService {
         boolean allItemsAllocated = order.getItems().stream()
                 .allMatch(i -> i.getAllocatedQuantity() >= (i.getQuantity() - i.getCancelledQuantity()));
         long deliveredCount = parcels.stream().filter(p -> p.getStatus() == ParcelStatus.DELIVERED).count();
-        long dispatchedCount = parcels.stream().filter(p ->
-                p.getStatus() == ParcelStatus.HANDED_TO_COURIER
-                        || p.getStatus() == ParcelStatus.IN_TRANSIT
-                        || p.getStatus() == ParcelStatus.OUT_FOR_DELIVERY
-                        || p.getStatus() == ParcelStatus.DELIVERED).count();
+        long dispatchedCount = parcels.stream().filter(p -> isDispatched(p.getStatus())).count();
         long packedCount = parcels.stream().filter(p -> p.getStatus() == ParcelStatus.PACKED).count();
 
         if (allItemsAllocated && deliveredCount == parcels.size()) {
