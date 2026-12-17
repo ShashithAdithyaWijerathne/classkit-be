@@ -61,6 +61,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -296,7 +297,8 @@ public class AdminServiceImpl implements AdminService {
     }
 
     @Override
-    @Transactional
+    // The idempotency lookup precedes the order lock. Read parcel state after any lock wait.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CheckoutOrderDtos.ParcelDto updateParcelStatus(Long parcelId, String requestId,
                                                           AdminDtos.UpdateParcelStatusRequest request, AuthenticatedPrincipal staff) {
         return idempotencyService.executeIdempotent(
