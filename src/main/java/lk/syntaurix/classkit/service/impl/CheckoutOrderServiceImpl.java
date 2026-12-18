@@ -178,10 +178,13 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                     Kit kit = ci.getKit();
                     Map<Long, Long> selections = parseSelections(ci.getKitSelectionsJson());
                     Map<Long, Integer> components = new LinkedHashMap<>();
+                    Map<Long, Integer> stock = new LinkedHashMap<>();
                     for (KitItem item : kit.getItems()) {
-                        components.merge(resolveKitItemSku(item, selections).getId(), item.getQuantity(), Integer::sum);
+                        ProductSku chosen = resolveKitItemSku(item, selections);
+                        addUnits(components, chosen.getId(), item.getQuantity(), 1);
+                        stock.put(chosen.getId(), chosen.isActive() ? chosen.getAvailableStock() : 0);
                     }
-                    int kitAvail = computeKitAvailability(kit, selections);
+                    int kitAvail = computeKitAvailability(components, stock);
                     boolean avail = kit.isPublished() && kitAvail >= ci.getQuantity();
                     if (!avail) allAvailable = false;
                     BigDecimal lineTotal = kit.getPriceLkr().multiply(BigDecimal.valueOf(ci.getQuantity()));
@@ -308,7 +311,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
             }
             for (BooklistQuoteItem bqi : bq.getItems()) {
                 ProductSku sku = bqi.getSku();
-                skuReservations.merge(sku.getId(), bqi.getQuantity(), Integer::sum);
+                addUnits(skuReservations, sku.getId(), bqi.getQuantity(), 1);
                 BigDecimal lineTotal = sku.getPriceLkr().multiply(BigDecimal.valueOf(bqi.getQuantity()));
                 recomputedSubtotal = recomputedSubtotal.add(lineTotal);
                 orderItems.add(OrderItem.builder()
@@ -333,7 +336,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
             for (CartItem ci : cart.getItems()) {
                 if ("SKU".equals(ci.getItemType()) && ci.getSku() != null) {
                     ProductSku sku = ci.getSku();
-                    skuReservations.merge(sku.getId(), ci.getQuantity(), Integer::sum);
+                    addUnits(skuReservations, sku.getId(), ci.getQuantity(), 1);
                     BigDecimal lineTotal = sku.getPriceLkr().multiply(BigDecimal.valueOf(ci.getQuantity()));
                     recomputedSubtotal = recomputedSubtotal.add(lineTotal);
                     orderItems.add(OrderItem.builder()
@@ -355,9 +358,8 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                     List<String> kitComp = new ArrayList<>();
                     for (KitItem ki : kit.getItems()) {
                         ProductSku chosen = resolveKitItemSku(ki, selections);
-                        components.merge(chosen.getId(), ki.getQuantity(), Integer::sum);
-                        int needed = ki.getQuantity() * ci.getQuantity();
-                        skuReservations.merge(chosen.getId(), needed, Integer::sum);
+                        addUnits(components, chosen.getId(), ki.getQuantity(), 1);
+                        addUnits(skuReservations, chosen.getId(), ki.getQuantity(), ci.getQuantity());
                         kitComp.add(ki.getQuantity() + "x " + chosen.getSkuCode() + " (" + chosen.getProduct().getTitleEn() + " - " + chosen.getVariantLabel() + ")");
                     }
                     BigDecimal lineTotal = kit.getPriceLkr().multiply(BigDecimal.valueOf(ci.getQuantity()));
@@ -795,14 +797,27 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
         );
     }
 
-    private int computeKitAvailability(Kit kit, Map<Long, Long> selections) {
-        int min = Integer.MAX_VALUE;
-        for (KitItem ki : kit.getItems()) {
-            ProductSku chosen = resolveKitItemSku(ki, selections);
-            if (!chosen.isActive()) return 0;
-            min = Math.min(min, chosen.getAvailableStock() / Math.max(1, ki.getQuantity()));
+    static int computeKitAvailability(Map<Long, Integer> components, Map<Long, Integer> stock) {
+        if (components.isEmpty()) return 0;
+        int available = Integer.MAX_VALUE;
+        for (var line : components.entrySet()) {
+            int units = stock.getOrDefault(line.getKey(), 0);
+            available = Math.min(available, Math.max(0, units) / line.getValue());
         }
-        return min == Integer.MAX_VALUE ? 0 : min;
+        return available;
+    }
+
+    static void addUnits(Map<Long, Integer> demand, Long skuId, int units, int count) {
+        if (units <= 0 || count <= 0) throw invalidQuantity();
+        try {
+            demand.merge(skuId, Math.multiplyExact(units, count), Math::addExact);
+        } catch (ArithmeticException overflow) {
+            throw invalidQuantity();
+        }
+    }
+
+    private static ApiException invalidQuantity() {
+        return ApiException.conflict("INVALID_STOCK_QUANTITY", "Please check the quantities and refresh checkout.");
     }
 
     private ProductSku resolveKitItemSku(KitItem ki, Map<Long, Long> selections) {
