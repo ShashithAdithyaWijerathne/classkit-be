@@ -108,7 +108,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
 
         List<CheckoutOrderDtos.CheckoutQuoteLineDto> lines = new ArrayList<>();
         BigDecimal subtotal = BigDecimal.ZERO;
-        boolean allAvailable = true;
+        Map<Long, Integer> stock = new LinkedHashMap<>();
         String sourceType = "CART";
         Long booklistQuoteId = null;
 
@@ -130,8 +130,9 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
 
             for (BooklistQuoteItem item : bq.getItems()) {
                 ProductSku sku = item.getSku();
-                boolean avail = sku.isActive() && sku.getAvailableStock() >= item.getQuantity();
-                if (!avail) allAvailable = false;
+                stock.put(sku.getId(), sku.isActive() ? sku.getAvailableStock() : 0);
+                boolean avail = stock.get(sku.getId()) >= item.getQuantity();
+
                 BigDecimal lineTotal = sku.getPriceLkr().multiply(BigDecimal.valueOf(item.getQuantity()));
                 subtotal = subtotal.add(lineTotal);
                 lines.add(CheckoutOrderDtos.CheckoutQuoteLineDto.builder()
@@ -145,7 +146,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                         .unitPriceLkr(mapper.money(sku.getPriceLkr()))
                         .lineTotalLkr(mapper.money(lineTotal))
                         .available(avail)
-                        .availabilityNote(avail ? "In stock" : "Only " + sku.getAvailableStock() + " available")
+                        .availabilityNote(avail ? "In stock" : "Only " + stock.get(sku.getId()) + " available")
                         .build());
             }
         } else {
@@ -157,8 +158,9 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
             for (CartItem ci : cart.getItems()) {
                 if ("SKU".equals(ci.getItemType()) && ci.getSku() != null) {
                     ProductSku sku = ci.getSku();
-                    boolean avail = sku.isActive() && sku.getAvailableStock() >= ci.getQuantity();
-                    if (!avail) allAvailable = false;
+                    stock.put(sku.getId(), sku.isActive() ? sku.getAvailableStock() : 0);
+                    boolean avail = stock.get(sku.getId()) >= ci.getQuantity();
+
                     BigDecimal lineTotal = sku.getPriceLkr().multiply(BigDecimal.valueOf(ci.getQuantity()));
                     subtotal = subtotal.add(lineTotal);
                     lines.add(CheckoutOrderDtos.CheckoutQuoteLineDto.builder()
@@ -172,13 +174,12 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                             .unitPriceLkr(mapper.money(sku.getPriceLkr()))
                             .lineTotalLkr(mapper.money(lineTotal))
                             .available(avail)
-                            .availabilityNote(avail ? "In stock" : "Only " + sku.getAvailableStock() + " available")
+                            .availabilityNote(avail ? "In stock" : "Only " + stock.get(sku.getId()) + " available")
                             .build());
                 } else if ("KIT".equals(ci.getItemType()) && ci.getKit() != null) {
                     Kit kit = ci.getKit();
                     Map<Long, Long> selections = parseSelections(ci.getKitSelectionsJson());
                     Map<Long, Integer> components = new LinkedHashMap<>();
-                    Map<Long, Integer> stock = new LinkedHashMap<>();
                     for (KitItem item : kit.getItems()) {
                         ProductSku chosen = resolveKitItemSku(item, selections);
                         addUnits(components, chosen.getId(), item.getQuantity(), 1);
@@ -186,7 +187,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                     }
                     int kitAvail = computeKitAvailability(components, stock);
                     boolean avail = kit.isPublished() && kitAvail >= ci.getQuantity();
-                    if (!avail) allAvailable = false;
+
                     BigDecimal lineTotal = kit.getPriceLkr().multiply(BigDecimal.valueOf(ci.getQuantity()));
                     subtotal = subtotal.add(lineTotal);
                     lines.add(CheckoutOrderDtos.CheckoutQuoteLineDto.builder()
@@ -207,6 +208,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
             }
         }
 
+        boolean allAvailable = checkSharedStock(lines, stock);
         BigDecimal shippingFee = ShippingPolicy.fee(zone, subtotal);
         BigDecimal total = subtotal.add(shippingFee);
         Instant expiresAt = Instant.now().plusSeconds(900);
@@ -795,6 +797,33 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                 ar.getDistrict().trim(),
                 ar.getPostalCode()
         );
+    }
+
+    static boolean checkSharedStock(List<CheckoutOrderDtos.CheckoutQuoteLineDto> lines,
+                                    Map<Long, Integer> stock) {
+        Map<Long, Integer> demand = new LinkedHashMap<>();
+        for (var line : lines) {
+            if (line.getSkuId() != null) {
+                addUnits(demand, line.getSkuId(), 1, line.getQuantity());
+            } else {
+                line.getComponentsPerKit().forEach((id, units) ->
+                        addUnits(demand, id, units, line.getQuantity()));
+            }
+        }
+
+        // Flag every affected line regardless of cart iteration order.
+        demand.entrySet().removeIf(entry -> entry.getValue() <= stock.getOrDefault(entry.getKey(), 0));
+        for (var line : lines) {
+            if (!line.isAvailable()) continue;
+            boolean shortfall = line.getSkuId() != null
+                    ? demand.containsKey(line.getSkuId())
+                    : line.getComponentsPerKit().keySet().stream().anyMatch(demand::containsKey);
+            if (shortfall) {
+                line.setAvailable(false);
+                line.setAvailabilityNote("Insufficient stock across items. Reduce the combined quantity.");
+            }
+        }
+        return !lines.isEmpty() && lines.stream().allMatch(CheckoutOrderDtos.CheckoutQuoteLineDto::isAvailable);
     }
 
     static int computeKitAvailability(Map<Long, Integer> components, Map<Long, Integer> stock) {
