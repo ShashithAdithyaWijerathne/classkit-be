@@ -1,0 +1,152 @@
+name: VPS Deploy
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+      - vps-deploy
+  workflow_dispatch:
+    inputs:
+      vps_host:
+        default: "201.18.211.102"
+        required: true
+        type: string
+      vps_user:
+        default: "root"
+        required: true
+        type: string
+
+concurrency:
+  group: vps-deploy-${{ github.repository }}-${{ inputs.vps_host || '201.18.211.102' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Setup SSH
+        shell: bash
+        env:
+          VPS_HOST: ${{ inputs.vps_host || '201.18.211.102' }}
+        run: |
+          mkdir -p ~/.ssh
+
+          printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+      - name: Deploy on VPS
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          VPS_HOST: ${{ inputs.vps_host || '201.18.211.102' }}
+          VPS_USER: ${{ inputs.vps_user || 'root' }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$GH_TOKEN" ]; then
+            echo "GH_PAT secret is empty or unavailable"
+            exit 1
+          fi
+
+          BRANCH="${{ github.ref_name }}"
+          REPO="${{ github.repository }}"
+          APP_NAME="${REPO##*/}"
+
+          CLEAN_REPO_URL="https://github.com/${REPO}.git"
+          AUTH_REPO_URL="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+
+          ssh "${VPS_USER}@${VPS_HOST}" \
+            "APP_NAME='$APP_NAME' \
+             BRANCH='$BRANCH' \
+             CLEAN_REPO_URL='$CLEAN_REPO_URL' \
+             AUTH_REPO_URL='$AUTH_REPO_URL' \
+             bash -s" << 'EOF'
+              set -euo pipefail
+
+              APP_DIR="/opt/$APP_NAME"
+
+              echo "Deploying $APP_NAME"
+              echo "Branch: $BRANCH"
+              echo "Directory: $APP_DIR"
+
+              mkdir -p "$APP_DIR" /opt/.deploy/classkit
+              cd "$APP_DIR"
+
+              if [ -d ".git" ]; then
+                echo "Existing deployment detected - updating"
+
+                git remote set-url origin "$AUTH_REPO_URL"
+
+                git fetch --prune origin "$BRANCH"
+                git checkout -B "$BRANCH" "origin/$BRANCH"
+
+                git remote set-url origin "$CLEAN_REPO_URL"
+              else
+                echo "First-time deployment - cloning repository"
+
+                git clone \
+                  --branch "$BRANCH" \
+                  --single-branch \
+                  "$AUTH_REPO_URL" .
+
+                git remote set-url origin "$CLEAN_REPO_URL"
+              fi
+
+              if [ -f /opt/.deploy/classkit/application.properties ]; then
+                mkdir -p src/main/resources
+                cp /opt/.deploy/classkit/application.properties src/main/resources/application.properties
+                chmod 644 src/main/resources/application.properties
+              elif [ ! -f src/main/resources/application.properties ]; then
+                mkdir -p src/main/resources
+                touch src/main/resources/application.properties
+              fi
+
+              # Pick first free port starting from 8086 (or reuse existing classkit-backend port)
+              CHOSEN_PORT=""
+              if [ -f /opt/.deploy/classkit/backend_port ]; then
+                SAVED_PORT="$(tr -d '[:space:]' < /opt/.deploy/classkit/backend_port)"
+                if [ -n "$SAVED_PORT" ]; then
+                  CHOSEN_PORT="$SAVED_PORT"
+                fi
+              fi
+              if [ -z "$CHOSEN_PORT" ]; then
+                for p in $(seq 8086 8099); do
+                  if ! ss -tlnH | awk '{print $4}' | grep -qE "(:|\\.)${p}\$"; then
+                    CHOSEN_PORT="$p"
+                    break
+                  fi
+                done
+              fi
+              export APP_PORT="${CHOSEN_PORT:-8086}"
+              echo "$APP_PORT" > /opt/.deploy/classkit/backend_port
+              echo "Using backend APP_PORT=$APP_PORT"
+
+              docker network inspect classkit-net >/dev/null 2>&1 || docker network create classkit-net
+
+              echo "Validating deployment configuration"
+              docker compose config --quiet
+
+              # Keep the current container running if the new build fails.
+              echo "Building deployment image"
+              docker compose build
+
+              echo "Starting containers and waiting for health checks"
+              if ! docker compose up -d --remove-orphans --wait --wait-timeout 120; then
+                docker compose ps
+                docker compose logs --tail 80
+                exit 1
+              fi
+
+              echo "Cleaning dangling images"
+              docker image prune -f
+
+              echo "Deployment of $APP_NAME completed successfully on port $APP_PORT"
+              echo "Swagger UI: http://201.18.211.102:${APP_PORT}/classkit-service/swagger-ui.html"
+          EOF

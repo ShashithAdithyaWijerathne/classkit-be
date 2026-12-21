@@ -11,5 +11,5 @@ RUN groupadd --system appgroup && useradd --system --gid appgroup appuser
 RUN mkdir -p /app/config /app/storage/uploads && chown -R appuser:appgroup /app
 COPY --from=build /build/target/classkit-*.jar /app/app.jar
 USER appuser
-EXPOSE 8080
+EXPOSE 8086
 ENTRYPOINT ["java", "-jar", "/app/app.jar", "--spring.config.additional-location=optional:file:/app/config/application.properties"]

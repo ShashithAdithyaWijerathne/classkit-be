@@ -28,14 +28,13 @@ services:
       classkit-db:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${APP_PORT:-8080}:8080"
+      - "${APP_PORT:-8086}:${APP_PORT:-8086}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - classkit_uploads:/app/storage/uploads
     environment:
-      APP_PORT: 8080
-      SPRING_PROFILES_ACTIVE: local
+      APP_PORT: ${APP_PORT:-8086}
       DB_HOST: ${DB_HOST:-classkit-db}
       DB_PORT: 3306
       DB_NAME: ${DB_NAME:-classkit}
@@ -43,11 +42,17 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-classkit_local_pass}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a random secret of at least 32 bytes}
       ADMIN_BOOTSTRAP_USERNAME: ${ADMIN_BOOTSTRAP_USERNAME:-owner@classkit.lk}
-      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-}
-      ADMIN_BOOTSTRAP_ENABLED: ${ADMIN_BOOTSTRAP_ENABLED:-false}
-      OTP_DEMO_MODE: ${OTP_DEMO_MODE:-false}
-      DEMO_SEED_ENABLED: ${DEMO_SEED_ENABLED:-true}
+      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-ClassKitOwner2026!}
+      OTP_DEMO_MODE: ${OTP_DEMO_MODE:-true}
+      DEMO_SEED_ENABLED: ${DEMO_SEED_ENABLED:-false}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+    networks:
+      - default
+      - classkit-net
+
+networks:
+  classkit-net:
+    external: true
 
 volumes:
   classkit_mariadb_data:

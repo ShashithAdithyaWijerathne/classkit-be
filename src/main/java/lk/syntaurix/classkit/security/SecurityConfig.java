@@ -69,10 +69,9 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration cfg = new CorsConfiguration();
-        List<String> origins = appProperties.getSecurity().getCorsAllowedOrigins();
-        cfg.setAllowedOrigins(origins.isEmpty() ? List.of("http://localhost:3000") : origins);
+        cfg.setAllowedOriginPatterns(List.of("*"));
         cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        cfg.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Correlation-Id", "X-Request-ID"));
+        cfg.setAllowedHeaders(List.of("*"));
         cfg.setExposedHeaders(List.of("X-Correlation-Id", "Retry-After"));
         cfg.setAllowCredentials(true);
 
