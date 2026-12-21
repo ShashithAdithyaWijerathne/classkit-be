@@ -16,6 +16,7 @@ import lk.syntaurix.classkit.enums.SupportCaseStatus;
 import lk.syntaurix.classkit.exceptions.ApiException;
 import lk.syntaurix.classkit.mappers.ClassKitMapper;
 import lk.syntaurix.classkit.repo.BooklistAttachmentRepository;
+import lk.syntaurix.classkit.repo.OrderRepository;
 import lk.syntaurix.classkit.repo.BooklistQuoteRepository;
 import lk.syntaurix.classkit.repo.BooklistRequestRepository;
 import lk.syntaurix.classkit.repo.CustomerRepository;
@@ -59,6 +60,7 @@ public class BooklistSupportServiceImpl implements BooklistSupportService {
     private final BooklistAttachmentRepository attachmentRepository;
     private final BooklistQuoteRepository quoteRepository;
     private final ProductSkuRepository skuRepository;
+    private final OrderRepository orderRepository;
     private final SupportCaseRepository supportCaseRepository;
     private final IdempotencyService idempotencyService;
     private final NotificationService notificationService;
@@ -334,13 +336,31 @@ public class BooklistSupportServiceImpl implements BooklistSupportService {
         Customer customer = customerRepository.findById(customerId)
                 .orElseThrow(() -> ApiException.notFound("CUSTOMER_NOT_FOUND", "Customer not found."));
 
+        String type = request.getCaseType() == null ? "GENERAL"
+                : request.getCaseType().strip().toUpperCase(java.util.Locale.ROOT);
+        String number = request.getOrderNumber() == null ? "" : request.getOrderNumber().strip();
+        if (!java.util.Set.of("GENERAL", "RETURN", "CANCELLATION").contains(type)) {
+            throw ApiException.badRequest("INVALID_CASE_TYPE", "Unsupported case type.");
+        }
+        if (number.isBlank() && !"GENERAL".equals(type)) {
+            throw ApiException.badRequest("ORDER_REQUIRED", "Select an order.");
+        }
+        if (!number.isBlank()) {
+            var order = orderRepository.findByOrderNumberAndCustomerId(number, customerId)
+                    .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Order not found."));
+            if ("RETURN".equals(type) && !ReturnEligibility.allows(order.getStatus())) {
+                throw ApiException.badRequest("RETURN_NOT_ELIGIBLE", "This order is not eligible for return.");
+            }
+            number = order.getOrderNumber();
+        }
+
         String caseNumber = "SUP-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         SupportCase sc = SupportCase.builder()
                 .caseNumber(caseNumber)
                 .customer(customer)
-                .orderNumber(request.getOrderNumber() != null && !request.getOrderNumber().isBlank() ? request.getOrderNumber().trim() : null)
+                .orderNumber(number.isBlank() ? null : number)
                 .subject(request.getSubject().trim())
-                .caseType(request.getCaseType() != null ? request.getCaseType().trim().toUpperCase() : "GENERAL")
+                .caseType(type)
                 .status(SupportCaseStatus.OPEN)
                 .build();
 

@@ -1,5 +1,7 @@
 package lk.syntaurix.classkit.repo;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import lk.syntaurix.classkit.entity.Order;
 import lk.syntaurix.classkit.enums.OrderStatus;
 import lk.syntaurix.classkit.enums.PaymentStatus;
@@ -14,6 +16,16 @@ import java.util.List;
 import java.util.Optional;
 
 public interface OrderRepository extends JpaRepository<Order, Long> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Order> findLockedByOrderNumber(String orderNumber);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Order> findLockedByOrderNumberAndCustomerId(String orderNumber, Long customerId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from Order o where o.id = (select p.order.id from Parcel p where p.id = :parcelId)")
+    Optional<Order> findLockedByParcelId(@Param("parcelId") Long parcelId);
+
     Optional<Order> findByOrderNumber(String orderNumber);
     Optional<Order> findByOrderNumberAndCustomerId(String orderNumber, Long customerId);
     Page<Order> findByCustomerIdOrderByPlacedAtDesc(Long customerId, Pageable pageable);

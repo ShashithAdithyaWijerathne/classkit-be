@@ -9,7 +9,7 @@ services:
       MARIADB_PASSWORD: ${DB_PASSWORD:-classkit_local_pass}
       MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-classkit_root_pass}
     ports:
-      - "${DB_PORT:-3306}:3306"
+      - "127.0.0.1:${DB_PORT:-3306}:3306"
     volumes:
       - classkit_mariadb_data:/var/lib/mysql
     healthcheck:
@@ -32,16 +32,15 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./src/main/resources/application.properties:/app/config/application.properties:ro
       - classkit_uploads:/app/storage/uploads
     environment:
       APP_PORT: ${APP_PORT:-8086}
       DB_HOST: ${DB_HOST:-classkit-db}
-      DB_PORT: ${DB_PORT:-3306}
+      DB_PORT: 3306
       DB_NAME: ${DB_NAME:-classkit}
       DB_USER: ${DB_USER:-classkit}
       DB_PASSWORD: ${DB_PASSWORD:-classkit_local_pass}
-      JWT_SECRET: ${JWT_SECRET:-dev-only-change-this-32-byte-minimum-secret-key-classkit}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a random secret of at least 32 bytes}
       ADMIN_BOOTSTRAP_USERNAME: ${ADMIN_BOOTSTRAP_USERNAME:-owner@classkit.lk}
       ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-ClassKitOwner2026!}
       OTP_DEMO_MODE: ${OTP_DEMO_MODE:-true}
