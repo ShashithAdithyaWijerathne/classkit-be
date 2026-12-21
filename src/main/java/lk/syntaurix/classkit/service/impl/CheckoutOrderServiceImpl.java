@@ -676,7 +676,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                 .toList();
 
         boolean cancellable = o.getStatus() == OrderStatus.PLACED || o.getStatus() == OrderStatus.CONFIRMED;
-        boolean returnEligible = o.getStatus() == OrderStatus.DELIVERED || o.getStatus() == OrderStatus.PARTIALLY_DELIVERED;
+        boolean returnEligible = ReturnEligibility.allows(o.getStatus());
 
         return CheckoutOrderDtos.OrderDetailDto.builder()
                 .id(o.getId())
