@@ -9,7 +9,6 @@ import lk.syntaurix.classkit.entity.Brand;
 import lk.syntaurix.classkit.entity.Category;
 import lk.syntaurix.classkit.entity.CmsContent;
 import lk.syntaurix.classkit.entity.Customer;
-import lk.syntaurix.classkit.entity.KitItem;
 import lk.syntaurix.classkit.entity.Order;
 import lk.syntaurix.classkit.entity.OrderItem;
 import lk.syntaurix.classkit.entity.OrderPayment;
@@ -42,7 +41,6 @@ import lk.syntaurix.classkit.repo.CmsContentRepository;
 import lk.syntaurix.classkit.repo.CourierPartnerRepository;
 import lk.syntaurix.classkit.repo.CustomerRepository;
 import lk.syntaurix.classkit.repo.DeliveryZoneRepository;
-import lk.syntaurix.classkit.repo.KitRepository;
 import lk.syntaurix.classkit.repo.OrderPaymentRepository;
 import lk.syntaurix.classkit.repo.OrderRefundRepository;
 import lk.syntaurix.classkit.repo.OrderRepository;
@@ -63,6 +61,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -91,7 +90,7 @@ public class AdminServiceImpl implements AdminService {
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
     private final BrandRepository brandRepository;
-    private final KitRepository kitRepository;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final StockMovementRepository stockMovementRepository;
     private final OrderPaymentRepository paymentRepository;
     private final OrderRefundRepository refundRepository;
@@ -189,7 +188,7 @@ public class AdminServiceImpl implements AdminService {
     @Override
     @Transactional
     public CheckoutOrderDtos.OrderDetailDto cancelOrder(String orderNumber, String reason, AuthenticatedPrincipal staff) {
-        Order order = orderRepository.findByOrderNumber(orderNumber)
+        Order order = orderRepository.findLockedByOrderNumber(orderNumber)
                 .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Order not found."));
         if (order.getStatus() == OrderStatus.CANCELLED || order.getStatus() == OrderStatus.DELIVERED) {
             throw ApiException.conflict("INVALID_TRANSITION", "Cannot cancel a delivered or already cancelled order.");
@@ -238,7 +237,7 @@ public class AdminServiceImpl implements AdminService {
     @Override
     @Transactional
     public CheckoutOrderDtos.ParcelDto createParcel(String orderNumber, AdminDtos.CreateParcelRequest request, AuthenticatedPrincipal staff) {
-        Order order = orderRepository.findByOrderNumber(orderNumber)
+        Order order = orderRepository.findLockedByOrderNumber(orderNumber)
                 .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Order not found."));
         if (order.getStatus() == OrderStatus.CANCELLED) {
             throw ApiException.conflict("ORDER_CANCELLED", "Cannot create parcels for a cancelled order.");
@@ -298,7 +297,8 @@ public class AdminServiceImpl implements AdminService {
     }
 
     @Override
-    @Transactional
+    // The idempotency lookup precedes the order lock. Read parcel state after any lock wait.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CheckoutOrderDtos.ParcelDto updateParcelStatus(Long parcelId, String requestId,
                                                           AdminDtos.UpdateParcelStatusRequest request, AuthenticatedPrincipal staff) {
         return idempotencyService.executeIdempotent(
@@ -312,8 +312,21 @@ public class AdminServiceImpl implements AdminService {
         );
     }
 
+    Order lockActiveParcelOrder(Long parcelId) {
+        Order order = orderRepository.findLockedByParcelId(parcelId)
+                .orElseThrow(() -> ApiException.notFound("PARCEL_NOT_FOUND", "Parcel not found."));
+        if (order.getStatus() == OrderStatus.CANCELLED) {
+            throw ApiException.conflict("ORDER_CANCELLED", "Cannot update parcels for a cancelled order.");
+        }
+        return order;
+    }
+
     private CheckoutOrderDtos.ParcelDto doUpdateParcelStatus(Long parcelId, AdminDtos.UpdateParcelStatusRequest request, AuthenticatedPrincipal staff) {
-        Parcel parcel = parcelRepository.findById(parcelId)
+        // Serialize dispatch with cancellation and allocation before loading parcel state.
+        Order order = lockActiveParcelOrder(parcelId);
+        Parcel parcel = order.getParcels().stream()
+                .filter(candidate -> parcelId.equals(candidate.getId()))
+                .findFirst()
                 .orElseThrow(() -> ApiException.notFound("PARCEL_NOT_FOUND", "Parcel not found."));
         ParcelStatus nextStatus = parseEnum(ParcelStatus.class, request.getStatus());
         if (nextStatus == null) {
@@ -333,15 +346,7 @@ public class AdminServiceImpl implements AdminService {
             parcel.setPackedBy(staff.displayName());
         } else if (nextStatus == ParcelStatus.HANDED_TO_COURIER) {
             parcel.setHandedOverAt(now);
-            if (!parcel.isStockDeducted()) {
-                deductPhysicalStockForParcel(parcel, staff.displayName());
-                parcel.setStockDeducted(true);
-            }
         } else if (nextStatus == ParcelStatus.DELIVERED) {
-            if (!parcel.isStockDeducted()) {
-                deductPhysicalStockForParcel(parcel, staff.displayName());
-                parcel.setStockDeducted(true);
-            }
             parcel.setDeliveredAt(now);
             parcel.setProofSummary(clean(request.getProofSummary()) != null ? request.getProofSummary().trim() : "Delivered to recipient");
         } else if (nextStatus == ParcelStatus.DELIVERY_FAILED || nextStatus == ParcelStatus.DELAYED || nextStatus == ParcelStatus.RETURN_IN_PROGRESS) {
@@ -349,6 +354,7 @@ public class AdminServiceImpl implements AdminService {
             parcel.setNextAction(clean(request.getNextAction()));
         }
 
+        accountForDispatch(parcel, nextStatus, staff.displayName());
         parcel.setStatus(nextStatus);
         String summaryEn = clean(request.getSummaryEn()) != null ? request.getSummaryEn().trim() : defaultSummaryEn(parcel, nextStatus);
         String summarySi = clean(request.getSummarySi()) != null ? request.getSummarySi().trim() : defaultSummarySi(parcel, nextStatus);
@@ -364,7 +370,6 @@ public class AdminServiceImpl implements AdminService {
                 .staffNote(clean(request.getStaffNote()))
                 .build());
 
-        Order order = parcel.getOrder();
         recomputeOrderStatus(order);
         orderRepository.save(order);
 
@@ -383,29 +388,28 @@ public class AdminServiceImpl implements AdminService {
         return orderService.toParcelDto(parcel, true);
     }
 
-    private void deductPhysicalStockForParcel(Parcel parcel, String actorName) {
-        Map<Long, Integer> deductMap = new LinkedHashMap<>();
-        for (ParcelItem pi : parcel.getItems()) {
-            OrderItem oi = pi.getOrderItem();
-            if ("SKU".equals(oi.getItemType()) && oi.getSkuId() != null) {
-                deductMap.merge(oi.getSkuId(), pi.getQuantity(), Integer::sum);
-            } else if ("KIT".equals(oi.getItemType()) && oi.getKitId() != null) {
-                kitRepository.findById(oi.getKitId()).ifPresent(kit -> {
-                    for (KitItem ki : kit.getItems()) {
-                        deductMap.merge(ki.getDefaultSku().getId(), ki.getQuantity() * pi.getQuantity(), Integer::sum);
-                    }
-                });
-            }
-        }
-        if (deductMap.isEmpty()) return;
+    private static boolean isDispatched(ParcelStatus status) {
+        return status == ParcelStatus.HANDED_TO_COURIER || status == ParcelStatus.IN_TRANSIT
+                || status == ParcelStatus.OUT_FOR_DELIVERY || status == ParcelStatus.DELIVERED;
+    }
 
+    void accountForDispatch(Parcel parcel, ParcelStatus nextStatus, String actorName) {
+        if (isDispatched(nextStatus) && !parcel.isStockDeducted()) {
+            deductPhysicalStockForParcel(parcel, actorName);
+            parcel.setStockDeducted(true);
+        }
+    }
+
+    private void deductPhysicalStockForParcel(Parcel parcel, String actorName) {
+        Map<Long, Integer> deductMap = ParcelStock.quantities(objectMapper, parcel.getItems());
         List<Long> sortedIds = new ArrayList<>(new TreeSet<>(deductMap.keySet()));
         List<ProductSku> locked = skuRepository.findAllByIdInForUpdate(sortedIds);
+        if (locked.size() != sortedIds.size()) throw ParcelStock.conflict();
         for (ProductSku sku : locked) {
-            int qty = deductMap.getOrDefault(sku.getId(), 0);
-            if (qty <= 0) continue;
-            int newPhys = Math.max(0, sku.getPhysicalStock() - qty);
-            int newRes = Math.max(0, sku.getReservedStock() - qty);
+            int qty = deductMap.get(sku.getId());
+            if (sku.getPhysicalStock() < qty || sku.getReservedStock() < qty) throw ParcelStock.conflict();
+            int newPhys = sku.getPhysicalStock() - qty;
+            int newRes = sku.getReservedStock() - qty;
             sku.setPhysicalStock(newPhys);
             sku.setReservedStock(newRes);
             skuRepository.save(sku);
@@ -431,11 +435,7 @@ public class AdminServiceImpl implements AdminService {
         boolean allItemsAllocated = order.getItems().stream()
                 .allMatch(i -> i.getAllocatedQuantity() >= (i.getQuantity() - i.getCancelledQuantity()));
         long deliveredCount = parcels.stream().filter(p -> p.getStatus() == ParcelStatus.DELIVERED).count();
-        long dispatchedCount = parcels.stream().filter(p ->
-                p.getStatus() == ParcelStatus.HANDED_TO_COURIER
-                        || p.getStatus() == ParcelStatus.IN_TRANSIT
-                        || p.getStatus() == ParcelStatus.OUT_FOR_DELIVERY
-                        || p.getStatus() == ParcelStatus.DELIVERED).count();
+        long dispatchedCount = parcels.stream().filter(p -> isDispatched(p.getStatus())).count();
         long packedCount = parcels.stream().filter(p -> p.getStatus() == ParcelStatus.PACKED).count();
 
         if (allItemsAllocated && deliveredCount == parcels.size()) {

@@ -3,6 +3,9 @@ target/
 .idea/
 *.iml
 .vscode/
-src/main/resources/application.properties
 storage/
 *.log
+
+.env
+.env.*
+!.env.example
