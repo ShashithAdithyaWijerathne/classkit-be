@@ -548,9 +548,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
             throw ApiException.conflict("CANCELLATION_NOT_ALLOWED",
                     "This order is already being packed or dispatched. Please open a support request for assistance.");
         }
-        boolean anyParcelActive = order.getParcels().stream()
-                .anyMatch(p -> p.getStatus() != ParcelStatus.PENDING);
-        if (anyParcelActive) {
+        if (!allParcelsPending(order)) {
             throw ApiException.conflict("CANCELLATION_NOT_ALLOWED",
                     "Parcels have already entered packing. Please submit a support request.");
         }
@@ -675,7 +673,8 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                 .map(p -> toParcelDto(p, includeStaffNotes))
                 .toList();
 
-        boolean cancellable = o.getStatus() == OrderStatus.PLACED || o.getStatus() == OrderStatus.CONFIRMED;
+        boolean cancellable = (o.getStatus() == OrderStatus.PLACED || o.getStatus() == OrderStatus.CONFIRMED)
+                && allParcelsPending(o);
         boolean returnEligible = ReturnEligibility.allows(o.getStatus());
 
         return CheckoutOrderDtos.OrderDetailDto.builder()
@@ -893,5 +892,9 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
             String district,
             String postalCode
     ) {
+    }
+
+    static boolean allParcelsPending(Order order) {
+        return order.getParcels().stream().allMatch(parcel -> parcel.getStatus() == ParcelStatus.PENDING);
     }
 }
