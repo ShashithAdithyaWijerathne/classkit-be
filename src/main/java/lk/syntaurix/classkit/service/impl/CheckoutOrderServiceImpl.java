@@ -747,7 +747,7 @@ public class CheckoutOrderServiceImpl implements CheckoutOrderService {
                 .status(p.getStatus().name())
                 .courierName(p.getCourierName())
                 .trackingReference(p.getTrackingReference())
-                .packedBy(p.getPackedBy())
+                .packedBy(includeStaffNotes ? p.getPackedBy() : null)
                 .packedAt(TimeUtil.formatColombo(p.getPackedAt()))
                 .handedOverAt(TimeUtil.formatColombo(p.getHandedOverAt()))
                 .deliveredAt(TimeUtil.formatColombo(p.getDeliveredAt()))
