@@ -28,7 +28,6 @@ public class CatalogController {
 
     private final CatalogService catalogService;
     private final ContactInquiryRepository contactInquiryRepository;
-    private final lk.syntaurix.classkit.repo.NewsletterSubscriberRepository newsletterSubscriberRepository;
 
     @GetMapping("/catalog/categories")
     @Operation(summary = "List active categories with attribute templates")
@@ -112,32 +111,5 @@ public class CatalogController {
                 .status("NEW")
                 .build());
         return StandardResponse.created("Your message has been sent.", saved);
-    }
-
-    @PostMapping("/catalog/newsletter")
-    @Operation(summary = "Subscribe an email to the ClassKit newsletter")
-    public StandardResponse<Map<String, Object>> subscribeNewsletter(@RequestBody Map<String, String> body) {
-        String email = body.getOrDefault("email", "").trim().toLowerCase();
-        if (email.isBlank() || !email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
-            throw lk.syntaurix.classkit.exceptions.ApiException.badRequest(
-                    "INVALID_EMAIL", "Please enter a valid email address.");
-        }
-        var existing = newsletterSubscriberRepository.findByEmailIgnoreCase(email);
-        if (existing.isPresent()) {
-            return StandardResponse.ok("You're already subscribed!", Map.of(
-                    "email", email,
-                    "alreadySubscribed", true
-            ));
-        }
-        newsletterSubscriberRepository.save(
-                lk.syntaurix.classkit.entity.NewsletterSubscriber.builder()
-                        .email(email)
-                        .active(true)
-                        .build()
-        );
-        return StandardResponse.created("Subscribed! Check your inbox for 10% off your first order.", Map.of(
-                "email", email,
-                "alreadySubscribed", false
-        ));
     }
 }

@@ -1,6 +1,8 @@
 package lk.syntaurix.classkit.controller;
 
 import lk.syntaurix.classkit.exceptions.GlobalExceptionHandler;
+import lk.syntaurix.classkit.repo.ContactInquiryRepository;
+import lk.syntaurix.classkit.service.CatalogService;
 import lk.syntaurix.classkit.service.NewsletterService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,7 +18,9 @@ class NewsletterControllerTest {
     private MockMvc mvc;
     @BeforeEach void setUp() {
         service = mock(NewsletterService.class);
-        mvc = MockMvcBuilders.standaloneSetup(new NewsletterController(service))
+        // Register both controllers so duplicate catalogue routes fail during setup.
+        var catalog = new CatalogController(mock(CatalogService.class), mock(ContactInquiryRepository.class));
+        mvc = MockMvcBuilders.standaloneSetup(catalog, new NewsletterController(service))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
     }
     @Test void savesValidRequestWithoutExposingEmailOrClaimingMailWasSent() throws Exception {
