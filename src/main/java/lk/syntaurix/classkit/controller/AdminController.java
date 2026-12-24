@@ -16,6 +16,8 @@ import lk.syntaurix.classkit.service.BooklistSupportService;
 import lk.syntaurix.classkit.service.ImageUploadService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -554,8 +556,10 @@ public class AdminController {
     public StandardResponse<List<lk.syntaurix.classkit.entity.NewsletterSubscriber>> listNewsletter(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size) {
-        var p = newsletterSubscriberRepository.findAllByOrderByCreatedAtDesc(
-                org.springframework.data.domain.PageRequest.of(page, size));
-        return StandardResponse.ok("Newsletter subscribers retrieved.", p.getContent());
+        var request = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt", "id"));
+        var p = newsletterSubscriberRepository.findAll(request);
+        var pagination = new StandardResponse.PaginationMeta(
+                p.getNumber(), p.getSize(), p.getTotalElements(), p.getTotalPages());
+        return StandardResponse.ok("Newsletter subscribers retrieved.", p.getContent(), pagination);
     }
 }
