@@ -85,7 +85,7 @@ public class CatalogServiceImpl implements CatalogService {
 
         Sort jpaSort = switch (sort == null ? "featured" : sort) {
             case "newest" -> Sort.by(Sort.Direction.DESC, "id");
-            case "title" -> Sort.by(Sort.Direction.ASC, "titleEn");
+            case "title" -> Sort.by(Sort.Direction.ASC, "titleEn", "id");
             default -> Sort.by(Sort.Direction.DESC, "featured").and(Sort.by(Sort.Direction.ASC, "id"));
         };
 

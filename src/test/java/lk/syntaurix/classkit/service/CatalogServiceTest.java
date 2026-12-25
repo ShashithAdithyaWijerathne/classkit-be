@@ -135,4 +135,19 @@ class CatalogServiceTest {
                 .options(new LinkedHashMap<>(options))
                 .build();
     }
+
+    @Test
+    void titlePagesBreakTiesByProductId() {
+        when(productRepository.searchPublished(any(), any(), any(), anyBoolean(), anyList(), any()))
+                .thenAnswer(invocation -> {
+                    Pageable page = invocation.getArgument(5);
+                    assertThat(page.getOffset()).isEqualTo(12L);
+                    assertThat(page.getSort()).isEqualTo(org.springframework.data.domain.Sort.by("titleEn", "id"));
+                    return new PageImpl<>(List.of(), page, 12);
+                });
+
+        var result = service.searchProducts(null, null, null, Map.of(), 1, 12, "title");
+        assertThat(result.pagination().getPageNumber()).isEqualTo(1);
+        assertThat(result.pagination().getTotalRecords()).isEqualTo(12);
+    }
 }
