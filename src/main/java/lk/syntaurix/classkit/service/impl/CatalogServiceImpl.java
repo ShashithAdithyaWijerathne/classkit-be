@@ -76,7 +76,7 @@ public class CatalogServiceImpl implements CatalogService {
 
     @Override
     public ProductPageResult searchProducts(String q, String categorySlug, String brandSlug,
-                                            Map<String, String> attributeFilters, int page, int size, String sort) {
+                                            Map<String, String> attributeFilters, int page, int size, String sort, boolean inStock) {
         int safePage = Math.max(0, page);
         int safeSize = Math.min(Math.max(1, size), 50);
         String cleanQ = (q == null || q.isBlank()) ? null : q.trim();
@@ -91,10 +91,11 @@ public class CatalogServiceImpl implements CatalogService {
 
         Pageable pageable = PageRequest.of(safePage, safeSize, jpaSort);
         Pageable pricePageable = PageRequest.of(safePage, safeSize);
-        boolean restrictIds = attributeFilters != null && !attributeFilters.isEmpty();
-        List<Long> matchingProductIds = restrictIds
-                ? findProductsMatchingAttributes(attributeFilters)
-                : List.of(-1L);
+        boolean hasAttributes = attributeFilters != null && !attributeFilters.isEmpty();
+        boolean restrictIds = hasAttributes || inStock;
+        List<Long> matchingProductIds = hasAttributes
+                ? findProductsMatchingAttributes(attributeFilters, inStock, cleanBrand)
+                : inStock ? skuRepository.availableProductIds(cleanBrand) : List.of(-1L);
 
         if (restrictIds && matchingProductIds.isEmpty()) {
             return emptyProductPage(safePage, safeSize);
@@ -125,10 +126,12 @@ public class CatalogServiceImpl implements CatalogService {
         return new ProductPageResult(summaries, pagination);
     }
 
-    private List<Long> findProductsMatchingAttributes(Map<String, String> filters) {
+    private List<Long> findProductsMatchingAttributes(Map<String, String> filters, boolean inStock, String brand) {
         Map.Entry<String, String> first = filters.entrySet().iterator().next();
         LinkedHashSet<Long> productIds = new LinkedHashSet<>();
         for (ProductSku sku : skuRepository.findActiveByOption(first.getKey(), first.getValue())) {
+            if (inStock && (sku.getAvailableStock() == 0 ||
+                    (brand != null && !brand.equals(sku.getBrand().getSlug())))) continue;
             if (matchesAttributes(sku, filters)) {
                 productIds.add(sku.getProduct().getId());
             }

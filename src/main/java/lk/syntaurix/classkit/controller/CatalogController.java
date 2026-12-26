@@ -58,7 +58,8 @@ public class CatalogController {
                 attrFilters.put(k.substring(5), v.trim());
             }
         });
-        CatalogService.ProductPageResult res = catalogService.searchProducts(q, category, brand, attrFilters, page, size, sort);
+        CatalogService.ProductPageResult res = catalogService.searchProducts(q, category, brand, attrFilters, page, size, sort,
+                Boolean.parseBoolean(allParams.get("inStock")));
         return StandardResponse.ok("Products retrieved successfully.", res.items(), res.pagination());
     }
 
