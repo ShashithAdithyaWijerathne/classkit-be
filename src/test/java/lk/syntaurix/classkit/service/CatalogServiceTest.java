@@ -120,6 +120,27 @@ class CatalogServiceTest {
         verifyNoInteractions(productRepository);
     }
 
+    @Test
+    void fullyReservedMatchingVariantCannotBorrowStockFromAnotherColour() {
+        Product book = product(1L, "book");
+        var red = sku(book, "RED", Map.of("colour", "red"));
+        red.setReservedStock(5);
+        when(skuRepository.findActiveByOption("colour", "red")).thenReturn(List.of(red));
+
+        var result = service.searchProducts(null, null, null, Map.of("colour", "red"), 0, 10, "featured", true);
+        assertThat(result.pagination().getTotalRecords()).isZero();
+        verifyNoInteractions(productRepository);
+    }
+
+    @Test
+    void unavailableBrandReturnsEmptyPricePage() {
+        when(skuRepository.availableProductIds("atlas")).thenReturn(List.of());
+        var result = service.searchProducts(null, null, "atlas", Map.of(), 0, 10, "priceAsc", true);
+        verify(skuRepository).availableProductIds("atlas");
+        assertThat(result.items()).isEmpty();
+        verifyNoInteractions(productRepository);
+    }
+
     private Product product(long id, String slug) {
         return Product.builder()
                 .id(id).slug(slug).category(category)

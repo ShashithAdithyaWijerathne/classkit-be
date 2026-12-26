@@ -9,8 +9,14 @@ import java.util.Map;
 public interface CatalogService {
     List<CatalogDtos.CategoryDto> listCategories();
     List<CatalogDtos.BrandDto> listBrands();
+    default ProductPageResult searchProducts(String q, String categorySlug, String brandSlug,
+                                     Map<String, String> attributeFilters, int page, int size, String sort) {
+        return searchProducts(q, categorySlug, brandSlug, attributeFilters, page, size, sort, false);
+    }
+
     ProductPageResult searchProducts(String q, String categorySlug, String brandSlug,
-                                     Map<String, String> attributeFilters, int page, int size, String sort);
+                                     Map<String, String> attributeFilters, int page, int size, String sort,
+                                     boolean inStock);
     CatalogDtos.ProductDetailDto getProductBySlug(String slug);
     List<CatalogDtos.KitDto> listKits();
     CatalogDtos.KitDto getKitBySlug(String slug);

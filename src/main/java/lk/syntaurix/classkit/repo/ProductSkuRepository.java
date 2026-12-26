@@ -14,6 +14,14 @@ import java.util.List;
 import java.util.Optional;
 
 public interface ProductSkuRepository extends JpaRepository<ProductSku, Long> {
+    @Query("""
+            SELECT DISTINCT s.product.id FROM ProductSku s
+            WHERE s.product.published = true AND s.active = true
+              AND s.physicalStock > s.reservedStock
+              AND (:brand IS NULL OR s.brand.slug = :brand)
+            """)
+    List<Long> availableProductIds(@Param("brand") String brand);
+
     List<ProductSku> findByProductIdOrderByIdAsc(Long productId);
     List<ProductSku> findByProductIdAndActiveTrueOrderByIdAsc(Long productId);
     Optional<ProductSku> findBySkuCode(String skuCode);
