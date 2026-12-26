@@ -332,18 +332,21 @@ public class AccountServiceImpl implements AccountService {
         }
     }
 
-    private int computeKitStockForSelections(Kit kit, Map<Long, Long> selections) {
+    static int computeKitStockForSelections(Kit kit, Map<Long, Long> selections) {
+        if (kit.getItems().isEmpty()) return 0;
+        Map<Long, Long> units = new LinkedHashMap<>();
         int minStock = Integer.MAX_VALUE;
         for (KitItem ki : kit.getItems()) {
             ProductSku chosen = resolveKitItemSku(ki, selections);
             if (!chosen.isActive()) return 0;
             int qty = Math.max(1, ki.getQuantity());
-            minStock = Math.min(minStock, chosen.getAvailableStock() / qty);
+            long required = units.merge(chosen.getId(), (long) qty, Long::sum);
+            minStock = Math.min(minStock, (int) (chosen.getAvailableStock() / required));
         }
-        return minStock == Integer.MAX_VALUE ? 0 : minStock;
+        return minStock;
     }
 
-    private ProductSku resolveKitItemSku(KitItem ki, Map<Long, Long> selections) {
+    private static ProductSku resolveKitItemSku(KitItem ki, Map<Long, Long> selections) {
         if (ki.isConfigurable() && selections != null && selections.containsKey(ki.getId())) {
             Long chosenId = selections.get(ki.getId());
             for (KitAlternativeOption alt : ki.getAlternatives()) {
