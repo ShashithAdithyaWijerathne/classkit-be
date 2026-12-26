@@ -311,7 +311,7 @@ public class CatalogServiceImpl implements CatalogService {
                         .variantLabel(altSku.getVariantLabel())
                         .optionLabelEn(alt.getOptionLabelEn())
                         .optionLabelSi(alt.getOptionLabelSi())
-                        .availableStock(altSku.getAvailableStock())
+                        .availableStock(altSku.isActive() ? altSku.getAvailableStock() : 0)
                         .active(altSku.isActive())
                         .build());
             }
@@ -325,7 +325,7 @@ public class CatalogServiceImpl implements CatalogService {
                     .slotLabelEn(item.getSlotLabelEn())
                     .slotLabelSi(item.getSlotLabelSi())
                     .quantity(item.getQuantity())
-                    .defaultAvailableStock(defSku.getAvailableStock())
+                    .defaultAvailableStock(defSku.isActive() ? defSku.getAvailableStock() : 0)
                     .configurable(item.isConfigurable())
                     .alternatives(altDtos)
                     .build());
