@@ -175,6 +175,19 @@ public class AccountServiceImpl implements AccountService {
 
     @Override
     @Transactional
+    public AccountDtos.CartDto addCustomPack(Long customerId, AccountDtos.CustomPackRequest request) {
+        Cart cart = getOrCreateCart(customerId);
+        for (var line : request.items()) {
+            var item = new AccountDtos.CartItemRequest();
+            item.setSkuId(line.skuId());
+            item.setQuantity(line.quantity());
+            upsertCartItem(cart, item, false);
+        }
+        return toCartDto(cartRepository.save(cart));
+    }
+
+    @Override
+    @Transactional
     public AccountDtos.CartDto addCartItem(Long customerId, AccountDtos.CartItemRequest request) {
         Cart cart = getOrCreateCart(customerId);
         upsertCartItem(cart, request, false);
@@ -264,12 +277,13 @@ public class AccountServiceImpl implements AccountService {
             if (existing.isPresent()) {
                 CartItem item = existing.get();
                 // On guest merge, avoid doubling overlapping quantities: keep max of guest vs account
-                int newQty = mergeMode ? Math.max(item.getQuantity(), request.getQuantity()) : item.getQuantity() + request.getQuantity();
+                long newQty = mergeMode ? Math.max(item.getQuantity(), request.getQuantity())
+                        : (long) item.getQuantity() + request.getQuantity();
                 if (!mergeMode && sku.getAvailableStock() < newQty) {
                     throw ApiException.badRequest("INSUFFICIENT_STOCK",
                             "Only " + sku.getAvailableStock() + " unit(s) available for " + sku.getVariantLabel());
                 }
-                item.setQuantity(Math.min(newQty, Math.max(1, sku.getAvailableStock())));
+                item.setQuantity((int) Math.min(newQty, Math.max(1, sku.getAvailableStock())));
             } else {
                 if (!mergeMode && sku.getAvailableStock() < request.getQuantity()) {
                     throw ApiException.badRequest("INSUFFICIENT_STOCK",
@@ -299,8 +313,10 @@ public class AccountServiceImpl implements AccountService {
 
             if (existing.isPresent()) {
                 CartItem item = existing.get();
-                int newQty = mergeMode ? Math.max(item.getQuantity(), request.getQuantity()) : item.getQuantity() + request.getQuantity();
-                item.setQuantity(newQty);
+                int total = mergeMode ? Math.max(item.getQuantity(), request.getQuantity())
+                        : checkedKitTotal(item.getQuantity(), request.getQuantity(),
+                                computeKitStockForSelections(kit, parseSelections(selectionsJson)));
+                item.setQuantity(total);
             } else {
                 CartItem newItem = CartItem.builder()
                         .cart(cart)
@@ -332,18 +348,29 @@ public class AccountServiceImpl implements AccountService {
         }
     }
 
-    private int computeKitStockForSelections(Kit kit, Map<Long, Long> selections) {
+    static int checkedKitTotal(int current, int added, int capacity) {
+        long total = (long) current + added;
+        if (total > capacity) {
+            throw ApiException.badRequest("INSUFFICIENT_STOCK", "Only " + capacity + " kit(s) available with selected options.");
+        }
+        return (int) total;
+    }
+
+    static int computeKitStockForSelections(Kit kit, Map<Long, Long> selections) {
+        if (kit.getItems().isEmpty()) return 0;
+        Map<Long, Long> units = new LinkedHashMap<>();
         int minStock = Integer.MAX_VALUE;
         for (KitItem ki : kit.getItems()) {
             ProductSku chosen = resolveKitItemSku(ki, selections);
             if (!chosen.isActive()) return 0;
             int qty = Math.max(1, ki.getQuantity());
-            minStock = Math.min(minStock, chosen.getAvailableStock() / qty);
+            long required = units.merge(chosen.getId(), (long) qty, Long::sum);
+            minStock = Math.min(minStock, (int) (chosen.getAvailableStock() / required));
         }
-        return minStock == Integer.MAX_VALUE ? 0 : minStock;
+        return minStock;
     }
 
-    private ProductSku resolveKitItemSku(KitItem ki, Map<Long, Long> selections) {
+    private static ProductSku resolveKitItemSku(KitItem ki, Map<Long, Long> selections) {
         if (ki.isConfigurable() && selections != null && selections.containsKey(ki.getId())) {
             Long chosenId = selections.get(ki.getId());
             for (KitAlternativeOption alt : ki.getAlternatives()) {

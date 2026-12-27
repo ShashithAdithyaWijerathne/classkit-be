@@ -17,6 +17,7 @@ public interface AccountService {
     AccountDtos.AddressDto setDefaultAddress(Long customerId, Long addressId);
 
     AccountDtos.CartDto getCart(Long customerId);
+    AccountDtos.CartDto addCustomPack(Long customerId, AccountDtos.CustomPackRequest request);
     AccountDtos.CartDto addCartItem(Long customerId, AccountDtos.CartItemRequest request);
     AccountDtos.CartDto updateCartItemQuantity(Long customerId, Long itemId, int quantity);
     AccountDtos.CartDto removeCartItem(Long customerId, Long itemId);

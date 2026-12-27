@@ -1,6 +1,9 @@
 package lk.syntaurix.classkit.dto;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Pattern;
@@ -77,6 +80,10 @@ public final class AccountDtos {
         @JsonProperty("isDefault")
         private boolean isDefault;
     }
+
+    public record CustomPackItem(@NotNull @Min(1) Long skuId, @Min(1) int quantity) {}
+
+    public record CustomPackRequest(@NotEmpty List<@NotNull @Valid CustomPackItem> items) {}
 
     @Getter @Setter @NoArgsConstructor @AllArgsConstructor
     public static class CartItemRequest {
