@@ -112,6 +112,14 @@ public class CustomerAccountController {
         return StandardResponse.ok("Item added to cart.", accountService.addCartItem(p.id(), req));
     }
 
+    @PostMapping("/cart/custom-pack")
+    @Operation(summary = "Add all custom pack products in one transaction")
+    public StandardResponse<AccountDtos.CartDto> addCustomPack(
+            @AuthenticationPrincipal AuthenticatedPrincipal p,
+            @Valid @RequestBody AccountDtos.CustomPackRequest req) {
+        return StandardResponse.ok("Pack added to cart.", accountService.addCustomPack(p.id(), req));
+    }
+
     @PatchMapping("/cart/items/{itemId}")
     @Operation(summary = "Update cart item quantity")
     public StandardResponse<AccountDtos.CartDto> updateCartItem(
