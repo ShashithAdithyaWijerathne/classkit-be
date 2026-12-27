@@ -299,8 +299,10 @@ public class AccountServiceImpl implements AccountService {
 
             if (existing.isPresent()) {
                 CartItem item = existing.get();
-                int newQty = mergeMode ? Math.max(item.getQuantity(), request.getQuantity()) : item.getQuantity() + request.getQuantity();
-                item.setQuantity(newQty);
+                int total = mergeMode ? Math.max(item.getQuantity(), request.getQuantity())
+                        : checkedKitTotal(item.getQuantity(), request.getQuantity(),
+                                computeKitStockForSelections(kit, parseSelections(selectionsJson)));
+                item.setQuantity(total);
             } else {
                 CartItem newItem = CartItem.builder()
                         .cart(cart)
@@ -330,6 +332,14 @@ public class AccountServiceImpl implements AccountService {
                 throw ApiException.badRequest("INSUFFICIENT_STOCK", "Only " + kitAvail + " kit(s) available with selected options.");
             }
         }
+    }
+
+    static int checkedKitTotal(int current, int added, int capacity) {
+        long total = (long) current + added;
+        if (total > capacity) {
+            throw ApiException.badRequest("INSUFFICIENT_STOCK", "Only " + capacity + " kit(s) available with selected options.");
+        }
+        return (int) total;
     }
 
     static int computeKitStockForSelections(Kit kit, Map<Long, Long> selections) {

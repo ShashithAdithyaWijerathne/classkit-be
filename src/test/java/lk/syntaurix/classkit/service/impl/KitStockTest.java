@@ -27,6 +27,15 @@ class KitStockTest {
         assertEquals(2, AccountServiceImpl.computeKitStockForSelections(kit, Map.of()));
     }
 
+    @Test
+    void repeatedAddsRespectCapacityEvenWhenAdditionWouldOverflow() {
+        assertEquals(2, AccountServiceImpl.checkedKitTotal(1, 1, 2));
+        org.junit.jupiter.api.Assertions.assertThrows(lk.syntaurix.classkit.exceptions.ApiException.class,
+                () -> AccountServiceImpl.checkedKitTotal(2, 1, 2));
+        org.junit.jupiter.api.Assertions.assertThrows(lk.syntaurix.classkit.exceptions.ApiException.class,
+                () -> AccountServiceImpl.checkedKitTotal(1, Integer.MAX_VALUE, 2));
+    }
+
     private ProductSku sku(long id) {
         return ProductSku.builder().id(id).active(true).physicalStock(6).reservedStock(1).build();
     }
