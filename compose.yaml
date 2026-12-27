@@ -41,8 +41,7 @@ services:
       DB_USER: ${DB_USER:-classkit}
       DB_PASSWORD: ${DB_PASSWORD:-classkit_local_pass}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a random secret of at least 32 bytes}
-      ADMIN_BOOTSTRAP_USERNAME: ${ADMIN_BOOTSTRAP_USERNAME:-owner@classkit.lk}
-      ADMIN_BOOTSTRAP_PASSWORD: ${ADMIN_BOOTSTRAP_PASSWORD:-ClassKitOwner2026!}
+      ADMIN_BOOTSTRAP_ENABLED: "false"
       OTP_DEMO_MODE: "false"
       DEMO_SEED_ENABLED: "false"
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
