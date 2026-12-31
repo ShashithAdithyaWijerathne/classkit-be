@@ -1,5 +1,6 @@
 package lk.syntaurix.classkit.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -55,7 +56,7 @@ public final class AdminDtos {
         private String courierName;
         private String trackingReference;
         @NotEmpty
-        private List<ParcelItemAllocation> items;
+        private List<@NotNull @Valid ParcelItemAllocation> items;
     }
 
     @Getter @Setter @NoArgsConstructor @AllArgsConstructor
