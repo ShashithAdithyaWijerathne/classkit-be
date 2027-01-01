@@ -9,6 +9,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ParcelAllocationValidationTest {
     @Test
+    void boundsCourierAndReferenceOnCreationAndStatusUpdates() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            for (var type : Arrays.asList(AdminDtos.CreateParcelRequest.class,
+                    AdminDtos.UpdateParcelStatusRequest.class)) {
+                for (String field : Arrays.asList("courierName", "trackingReference")) {
+                    assertThat(validator.validateValue(type, field, null)).isEmpty();
+                    assertThat(validator.validateValue(type, field, "A".repeat(100))).isEmpty();
+                    assertThat(validator.validateValue(type, field, "A".repeat(101))).hasSize(1);
+                }
+            }
+        }
+    }
+
+    @Test
     void checksEveryAllocationBeforePacking() {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
