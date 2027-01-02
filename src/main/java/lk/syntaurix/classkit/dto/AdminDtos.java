@@ -1,9 +1,11 @@
 package lk.syntaurix.classkit.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -52,23 +54,33 @@ public final class AdminDtos {
 
     @Getter @Setter @NoArgsConstructor @AllArgsConstructor
     public static class CreateParcelRequest {
+        @Size(max = 100)
         private String courierName;
+        @Size(max = 100)
         private String trackingReference;
         @NotEmpty
-        private List<ParcelItemAllocation> items;
+        private List<@NotNull @Valid ParcelItemAllocation> items;
     }
 
     @Getter @Setter @NoArgsConstructor @AllArgsConstructor
     public static class UpdateParcelStatusRequest {
         @NotBlank
         private String status;
+        @Size(max = 100)
         private String courierName;
+        @Size(max = 100)
         private String trackingReference;
+        @Size(max = 300)
         private String summaryEn;
+        @Size(max = 400)
         private String summarySi;
+        @Size(max = 400)
         private String staffNote;
+        @Size(max = 300)
         private String proofSummary;
+        @Size(max = 300)
         private String failureReason;
+        @Size(max = 300)
         private String nextAction;
     }
 
