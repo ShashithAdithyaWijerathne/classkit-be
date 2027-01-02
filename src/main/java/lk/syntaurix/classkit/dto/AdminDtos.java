@@ -70,11 +70,17 @@ public final class AdminDtos {
         private String courierName;
         @Size(max = 100)
         private String trackingReference;
+        @Size(max = 300)
         private String summaryEn;
+        @Size(max = 400)
         private String summarySi;
+        @Size(max = 400)
         private String staffNote;
+        @Size(max = 300)
         private String proofSummary;
+        @Size(max = 300)
         private String failureReason;
+        @Size(max = 300)
         private String nextAction;
     }
 
